@@ -21,6 +21,7 @@ import styles from "./Snsd.module.css";
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const AVATAR_URL = "https://d33pksfia2a94m.cloudfront.net/assets/img/avatar/avatar_blank.png";
 const COMPOSE_COLLAPSED_KEY = "snsd-compose-collapsed";
+const ARCHIVE_COMPOSE_COLLAPSED_KEY = "archive-compose-collapsed";
 const OFFLINE_GUIDE_SEEN_KEY = "snsd-offline-guide-seen";
 const WORKS_CACHE_KEY_PREFIX = "snsd-works-cache-";
 const TEXT_ENCODINGS = ["utf-8", "utf-16le", "utf-16be", "euc-kr"] as const;
@@ -49,13 +50,15 @@ function detectTextEncoding(bytes: Uint8Array) {
   }
 }
 
-function getWorksCacheKey() {
-  return `${WORKS_CACHE_KEY_PREFIX}${getSnsdUserId()}`;
+function getWorksCacheKey(collection: SnsdCollection = "snsd") {
+  return collection === "snsd"
+    ? `${WORKS_CACHE_KEY_PREFIX}${getSnsdUserId()}`
+    : `${WORKS_CACHE_KEY_PREFIX}${collection}-${getSnsdUserId()}`;
 }
 
-function readCachedWorks() {
+function readCachedWorks(collection: SnsdCollection = "snsd") {
   try {
-    const stored = window.localStorage.getItem(getWorksCacheKey());
+    const stored = window.localStorage.getItem(getWorksCacheKey(collection));
     if (!stored) return [];
     const parsed = JSON.parse(stored) as { works?: SnsdWork[] };
     return Array.isArray(parsed.works) ? parsed.works : [];
@@ -64,9 +67,9 @@ function readCachedWorks() {
   }
 }
 
-function writeCachedWorks(works: SnsdWork[]) {
+function writeCachedWorks(works: SnsdWork[], collection: SnsdCollection = "snsd") {
   try {
-    window.localStorage.setItem(getWorksCacheKey(), JSON.stringify({
+    window.localStorage.setItem(getWorksCacheKey(collection), JSON.stringify({
       works,
       cachedAt: Date.now(),
     }));
@@ -187,13 +190,19 @@ const SnsdCommentItem = memo(function SnsdCommentItem({
   );
 });
 
-export default function Snsd() {
+export type SnsdCollection = "snsd" | "archive";
+
+type SnsdProps = { collection?: SnsdCollection };
+
+export default function Snsd({ collection = "snsd" }: SnsdProps) {
+  const isArchive = collection === "archive";
+  const composeCollapsedKey = isArchive ? ARCHIVE_COMPOSE_COLLAPSED_KEY : COMPOSE_COLLAPSED_KEY;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const commentRequestsRef = useRef<Map<number, Promise<SnsdComment[]>>>(new Map());
   const commentPrefetchTimersRef = useRef<Map<number, number>>(new Map());
   const viewerPrefetchTimersRef = useRef<Map<number, number>>(new Map());
-  const [works, setWorks] = useState<SnsdWork[]>(readCachedWorks);
+  const [works, setWorks] = useState<SnsdWork[]>(() => readCachedWorks(collection));
   const hasWorksRef = useRef(works.length > 0);
   const voteRequestsRef = useRef(new Set<number>());
   const [visibleWorkLimit, setVisibleWorkLimit] = useState(40);
@@ -205,12 +214,19 @@ export default function Snsd() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
-  const [composeOpen, setComposeOpen] = useState(() => window.localStorage.getItem(COMPOSE_COLLAPSED_KEY) !== "true");
+  const [composeOpen, setComposeOpen] = useState(() => window.localStorage.getItem(composeCollapsedKey) !== "true");
   const [dragging, setDragging] = useState(false);
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
+  const [groupName, setGroupName] = useState("");
   const [pairing, setPairing] = useState("");
   const [reason, setReason] = useState("");
+  const [archiveText, setArchiveText] = useState("");
+  const [series, setSeries] = useState<Array<{ id: number; title: string; work_count: number }>>([]);
+  const [seriesChoice, setSeriesChoice] = useState("");
+  const [seriesQuery, setSeriesQuery] = useState("");
+  const [newSeriesTitle, setNewSeriesTitle] = useState("");
+  const [seriesOrder, setSeriesOrder] = useState("");
   const [files, setFiles] = useState<SelectedTextFile[]>([]);
   const [draggedFileIndex, setDraggedFileIndex] = useState<number | null>(null);
   const [loading, setLoading] = useState(() => works.length === 0);
@@ -226,7 +242,7 @@ export default function Snsd() {
   const [toast, setToast] = useState("");
   const [openMenu, setOpenMenu] = useState<number | null>(null);
   const [editing, setEditing] = useState<SnsdWork | null>(null);
-  const [editDraft, setEditDraft] = useState({ title: "", author: "", pairing: "", reason: "" });
+  const [editDraft, setEditDraft] = useState({ title: "", author: "", groupName: "", pairing: "", reason: "" });
   const [savingEdit, setSavingEdit] = useState(false);
   const [readHistory, setReadHistory] = useState<Record<string, number>>(() => getSnsdReadHistory());
   const [readProgress, setReadProgress] = useState(() => getSnsdReadProgressMap());
@@ -243,12 +259,12 @@ export default function Snsd() {
     if (!hasWorksRef.current) setLoading(true);
     try {
       const viewer = encodeURIComponent(getSnsdUserId());
-      const response = await fetch(snsdApiUrl(`/api/works?viewer=${viewer}`));
+      const response = await fetch(snsdApiUrl(`/api/works?collection=${collection}&viewer=${viewer}`));
       if (!response.ok) throw new Error(await readApiError(response));
       const loadedWorks = await response.json() as SnsdWork[];
       setWorks(loadedWorks);
       hasWorksRef.current = true;
-      writeCachedWorks(loadedWorks);
+      writeCachedWorks(loadedWorks, collection);
       const refreshOfflineState = () => {
         void getCachedSnsdViewerWorkIds(loadedWorks.map(work => work.id))
           .then(setOfflineSaved);
@@ -268,7 +284,7 @@ export default function Snsd() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [collection]);
 
   const fetchComments = useCallback((workId: number) => {
     const pending = commentRequestsRef.current.get(workId);
@@ -374,9 +390,31 @@ export default function Snsd() {
     if (!searchOpen) return filteredWorks;
     const query = searchQuery.trim().toLocaleLowerCase("ko");
     if (!query) return filteredWorks;
-    return filteredWorks.filter(work => [work.title, work.author, work.pairing]
+    return filteredWorks.filter(work => [work.title, work.author, work.pairing, work.group_name ?? "", work.series_title ?? ""]
       .some(value => value.toLocaleLowerCase("ko").includes(query)));
   }, [bookmarked, libraryView, offlineSaved, readHistory, readProgress, searchOpen, searchQuery, sort, works]);
+
+  useEffect(() => {
+    if (!isArchive || seriesChoice === "new" || !seriesQuery.trim()) {
+      setSeries([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      fetch(snsdApiUrl(`/api/series?q=${encodeURIComponent(seriesQuery.trim())}&limit=20`), { signal: controller.signal })
+        .then(async response => {
+          if (!response.ok) throw new Error(await readApiError(response));
+          setSeries(await response.json() as Array<{ id: number; title: string; work_count: number }>);
+        })
+        .catch(requestError => {
+          if (requestError?.name !== "AbortError") setSeries([]);
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isArchive, seriesChoice, seriesQuery]);
 
   const closeSearch = () => {
     setSearchOpen(false);
@@ -396,7 +434,7 @@ export default function Snsd() {
 
   const toggleCompose = () => {
     setComposeOpen(open => {
-      if (open) window.localStorage.setItem(COMPOSE_COLLAPSED_KEY, "true");
+      if (open) window.localStorage.setItem(composeCollapsedKey, "true");
       return !open;
     });
   };
@@ -486,12 +524,20 @@ export default function Snsd() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim() || !author.trim() || !pairing.trim() || files.length === 0) {
+    if (isArchive && (!title.trim() || !groupName.trim() || !pairing.trim() || !archiveText.trim())) {
+      setError("제목, 그룹명, 씨피, 본문을 모두 입력해주세요.");
+      return;
+    }
+    if (!isArchive && (!title.trim() || !author.trim() || !pairing.trim() || files.length === 0)) {
       setError("모든 필수 항목을 입력해주세요.");
       return;
     }
-    if (files.some(item => item.failed)) {
+    if (!isArchive && files.some(item => item.failed)) {
       setError("미리보기를 읽지 못한 파일이 있어요. 다른 인코딩으로 다시 시도해주세요.");
+      return;
+    }
+    if (isArchive && new TextEncoder().encode(archiveText).byteLength > MAX_FILE_SIZE) {
+      setError("본문은 최대 5MB까지 입력할 수 있습니다.");
       return;
     }
     setSubmitting(true);
@@ -499,19 +545,38 @@ export default function Snsd() {
     const body = new FormData();
     body.set("title", title.trim());
     body.set("author", author.trim());
+    body.set("collection", collection);
+    if (isArchive) body.set("groupName", groupName.trim());
     body.set("pairing", pairing.trim());
     body.set("reason", reason.trim());
     body.set("createdBy", getSnsdUserId());
     try {
-      const parts = files.map(item => item.content);
-      const combined = parts.map((part, index) => `${part}${index < parts.length - 1 ? "\n\n" : ""}`).join("");
-      if (new Blob([combined]).size > MAX_FILE_SIZE) throw new Error("인코딩 변환 후 파일이 5MB를 초과합니다.");
-      body.set("file", new File([combined], "combined.txt", { type: "text/plain;charset=utf-8" }));
+      if (isArchive) {
+        let selectedSeriesId = seriesChoice && seriesChoice !== "new" ? Number(seriesChoice) : null;
+        if (seriesChoice === "new") {
+          if (!newSeriesTitle.trim()) throw new Error("새 시리즈 이름을 입력해주세요.");
+          const seriesResponse = await fetch(snsdApiUrl("/api/series"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: newSeriesTitle.trim(), createdBy: getSnsdUserId() }),
+          });
+          if (!seriesResponse.ok) throw new Error(await readApiError(seriesResponse));
+          selectedSeriesId = (await seriesResponse.json() as { id: number }).id;
+        }
+        if (selectedSeriesId) body.set("seriesId", String(selectedSeriesId));
+        if (seriesOrder.trim()) body.set("seriesOrder", seriesOrder.trim());
+        body.set("file", new File([archiveText.trim()], `${title.trim()}.txt`, { type: "text/plain" }));
+      } else {
+        const parts = files.map(item => item.content);
+        const combined = parts.map((part, index) => `${part}${index < parts.length - 1 ? "\n\n" : ""}`).join("");
+        if (new Blob([combined]).size > MAX_FILE_SIZE) throw new Error("인코딩 변환 후 파일이 5MB를 초과합니다.");
+        body.set("file", new File([combined], "combined.txt", { type: "text/plain;charset=utf-8" }));
+      }
       const response = await fetch(snsdApiUrl("/api/works"), { method: "POST", body });
       if (!response.ok) throw new Error(await readApiError(response));
-      setTitle(""); setAuthor(""); setPairing(""); setReason(""); setFiles([]);
+      setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder(""); setFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      window.localStorage.setItem(COMPOSE_COLLAPSED_KEY, "true");
+      window.localStorage.setItem(composeCollapsedKey, "true");
       setComposeOpen(false);
       await loadWorks();
     } catch (requestError) {
@@ -702,14 +767,14 @@ export default function Snsd() {
   };
 
   const shareWork = async (work: SnsdWork) => {
-    const url = `${window.location.origin}/snsd/view/${work.id}?v=2`;
+    const url = `${window.location.origin}/snsd/view/${work.id}?v=2${isArchive ? "&from=archive" : ""}`;
     await navigator.clipboard.writeText(url);
     setToast("링크가 복사되었습니다!");
     window.setTimeout(() => setToast(""), 2200);
   };
 
   const openWork = (work: SnsdWork, restart = false) => {
-    const url = `/snsd/read/${work.id}?from=list${restart ? "&restart=1" : ""}`;
+    const url = `/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}${restart ? "&restart=1" : ""}`;
     const viewerWindow = window.open("", "_blank");
 
     if (!viewerWindow) {
@@ -744,11 +809,11 @@ export default function Snsd() {
   const beginEdit = (work: SnsdWork) => {
     setOpenMenu(null);
     setEditing(work);
-    setEditDraft({ title: work.title, author: work.author, pairing: work.pairing, reason: work.reason });
+    setEditDraft({ title: work.title, author: work.author, groupName: work.group_name ?? "", pairing: work.pairing, reason: work.reason });
   };
 
   const saveEdit = async () => {
-    if (!editing || !editDraft.title.trim() || !editDraft.author.trim() || !editDraft.pairing.trim()) {
+    if (!editing || !editDraft.title.trim() || !editDraft.author.trim() || (isArchive && !editDraft.groupName.trim()) || !editDraft.pairing.trim()) {
       setError("모든 필수 항목을 입력해주세요.");
       return;
     }
@@ -756,11 +821,11 @@ export default function Snsd() {
     const response = await fetch(snsdApiUrl(`/api/works/${editing.id}`), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...editDraft, createdBy: getSnsdUserId() }),
+      body: JSON.stringify({ ...editDraft, createdBy: getSnsdUserId(), collection }),
     });
     setSavingEdit(false);
     if (!response.ok) { setError(await readApiError(response)); return; }
-    const updatedWork = { ...editing, ...editDraft };
+    const updatedWork = { ...editing, ...editDraft, group_name: isArchive ? editDraft.groupName : editing.group_name };
     cacheSnsdViewerWork(updatedWork);
     setWorks(current => current.map(work => work.id === editing.id ? updatedWork : work));
     setEditing(null);
@@ -790,9 +855,9 @@ export default function Snsd() {
   };
 
   return (
-    <div className={styles.page} data-page="snsd-dashboard">
+    <div className={styles.page} data-page={isArchive ? "archive-dashboard" : "snsd-dashboard"}>
       <header className={styles.header}>
-        <div className={styles.titleGroup}><h1>SNSDFF</h1><button className={styles.helpButton} type="button" onClick={() => setHelpOpen(true)}>사용법</button></div>
+        <div className={styles.titleGroup}><h1>{isArchive ? "Archive" : "SNSDFF"}</h1><button className={styles.helpButton} type="button" onClick={() => setHelpOpen(true)}>사용법</button></div>
         <div className={`${styles.searchControl} ${searchOpen ? styles.searchControlOpen : ""}`} role={searchOpen ? "search" : undefined}>
           {searchOpen && <SearchIcon />}
           {searchOpen && (
@@ -801,8 +866,8 @@ export default function Snsd() {
               value={searchQuery}
               onChange={event => setSearchQuery(event.target.value)}
               onKeyDown={event => { if (event.key === "Escape") closeSearch(); }}
-              placeholder="제목, 작가, 커플링 검색"
-              aria-label="제목, 작가, 커플링 검색"
+              placeholder={isArchive ? "제목, 작가, 그룹명, 씨피 검색" : "제목, 작가, 커플링 검색"}
+              aria-label={isArchive ? "제목, 작가, 그룹명, 씨피 검색" : "제목, 작가, 커플링 검색"}
             />
           )}
           <button className={styles.searchButton} type="button" aria-label={searchOpen ? "검색 닫기" : "작품 검색"} aria-expanded={searchOpen} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
@@ -823,9 +888,50 @@ export default function Snsd() {
         )}
         {!searchOpen && <section className={`${styles.compose} ${composeOpen ? styles.composeOpen : ""}`}>
           <button className={styles.composeToggle} type="button" onClick={toggleCompose} aria-expanded={composeOpen}>
-            <span>작품 추천</span><span className={styles.chevron}>{composeOpen ? "−" : "+"}</span>
+            <span>{isArchive ? "새 작품 추가" : "작품 추천"}</span><span className={styles.chevron}>{composeOpen ? "−" : "+"}</span>
           </button>
-          {composeOpen && (
+          {composeOpen && (isArchive ? (
+            <form className={styles.form} onSubmit={handleSubmit}>
+              <input value={title} onChange={event => setTitle(event.target.value)} placeholder="제목 *" maxLength={120} />
+              <input value={author} onChange={event => setAuthor(event.target.value)} placeholder="작가 (선택)" maxLength={80} />
+              <input value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="그룹명 *" maxLength={80} />
+              <input value={pairing} onChange={event => setPairing(event.target.value)} placeholder="씨피 *" maxLength={80} />
+              <div className={styles.seriesPicker}>
+                <div className={styles.seriesSearchRow}>
+                  <input
+                    value={seriesChoice && seriesChoice !== "new" ? series.find(item => String(item.id) === seriesChoice)?.title ?? seriesQuery : seriesQuery}
+                    onChange={event => { setSeriesQuery(event.target.value); setSeriesChoice(""); }}
+                    placeholder="시리즈 검색 (선택)"
+                    aria-label="시리즈 검색"
+                    aria-autocomplete="list"
+                  />
+                  {seriesChoice && <button className={styles.seriesClearButton} type="button" onClick={() => { setSeriesChoice(""); setSeriesQuery(""); }} aria-label="시리즈 선택 해제">×</button>}
+                </div>
+                {!seriesChoice && (
+                  <button className={styles.newSeriesButton} type="button" onClick={() => { setSeriesChoice("new"); setSeriesQuery(""); }}>
+                    + 새 시리즈 만들기
+                  </button>
+                )}
+                {!seriesChoice && seriesQuery.trim() && (
+                  <div className={styles.seriesResults} role="listbox" aria-label="시리즈 검색 결과">
+                    {series.map(item => (
+                      <button type="button" role="option" key={item.id} onClick={() => { setSeriesChoice(String(item.id)); setSeriesQuery(item.title); }}>
+                        <span>{item.title}</span><small>{item.work_count}편</small>
+                      </button>
+                    ))}
+                    {!series.length && <span className={styles.seriesNoResult}>일치하는 시리즈가 없습니다.</span>}
+                  </div>
+                )}
+              </div>
+              {seriesChoice === "new" && <input value={newSeriesTitle} onChange={event => setNewSeriesTitle(event.target.value)} placeholder="새 시리즈 이름 *" maxLength={120} />}
+              {seriesChoice && seriesChoice !== "new" && <input value={seriesOrder} onChange={event => setSeriesOrder(event.target.value)} placeholder="회차 (비워두면 다음 회차)" inputMode="numeric" min={1} type="number" />}
+              <textarea value={archiveText} onChange={event => setArchiveText(event.target.value)} placeholder="본문을 붙여넣으세요 *" rows={12} />
+              <div className={styles.textCounter}>{new TextEncoder().encode(archiveText).byteLength.toLocaleString()} / 5MB</div>
+              <textarea value={reason} onChange={event => setReason(event.target.value)} placeholder="설명 (선택)" rows={3} maxLength={1000} />
+              {error && <p className={styles.error} role="alert">{error}</p>}
+              <button className={styles.submitButton} disabled={submitting} type="submit">{submitting ? "저장 중…" : "저장"}</button>
+            </form>
+          ) : (
             <form className={styles.form} onSubmit={handleSubmit}>
               <input value={title} onChange={event => setTitle(event.target.value)} placeholder="제목" maxLength={120} />
               <input value={author} onChange={event => setAuthor(event.target.value)} placeholder="작가" maxLength={80} />
@@ -883,7 +989,7 @@ export default function Snsd() {
               {error && <p className={styles.error} role="alert">{error}</p>}
               <button className={styles.submitButton} disabled={submitting} type="submit">{submitting ? "업로드 중…" : "제출"}</button>
             </form>
-          )}
+          ))}
         </section>}
 
         {!searchOpen && !composeOpen && error && <p className={styles.error} role="alert">{error}</p>}
@@ -914,7 +1020,7 @@ export default function Snsd() {
                       ? <>읽는 중인 작품이 없습니다.<br />작품을 읽기 시작하면 여기에 표시됩니다.</>
                     : sort === "library" && libraryView === "offline"
                       ? <>오프라인 저장한 작품이 없습니다.<br />카드의 점 메뉴에서 작품을 저장해보세요.</>
-                  : <>🥺<br />추천이 없습니다... 하나 하고 가세요</>}
+                  : isArchive ? <>아직 등록된 작품이 없습니다.<br />첫 작품을 추가해보세요.</> : <>🥺<br />추천이 없습니다... 하나 하고 가세요</>}
             </div>
           )}
           {visibleWorks.slice(0, visibleWorkLimit).map(work => {
@@ -956,12 +1062,14 @@ export default function Snsd() {
                   </div>
                 </div>
                 <div className={styles.postContent}>
-                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=list`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.title}</a>
+                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.title}</a>
                   {work.reason && (
                     <p className={styles.recommendation}>{work.reason}</p>
                   )}
                   <div className={styles.pairingTags} aria-label={`커플링: ${work.pairing}`}>
+                    {isArchive && work.group_name && <button className={styles.pairingTag} type="button" onClick={() => searchPairing(work.group_name!)}>#{work.group_name}</button>}
                     {pairingTags(work.pairing).map((tag, index) => <button className={styles.pairingTag} type="button" onClick={() => searchPairing(tag)} key={`${tag}-${index}`}>#{tag}</button>)}
+                    {isArchive && work.series_title && <span className={styles.pairingTag}>#{work.series_title}{work.series_order ? ` · ${work.series_order}화` : ""}</span>}
                   </div>
                   {progress && progressPercent > 0 && (
                     <div className={styles.readProgress} aria-label={`읽기 진행률 ${progressPercent}%`}>
@@ -1026,11 +1134,11 @@ export default function Snsd() {
       {helpOpen && (
         <div className={styles.modalOverlay} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setHelpOpen(false); }}>
           <div className={`${styles.modalBox} ${styles.helpModal}`} role="dialog" aria-modal="true" aria-labelledby="snsd-help-title">
-            <div className={styles.modalHeader}><h2 id="snsd-help-title">SNSDFF 사용법</h2><button type="button" onClick={() => setHelpOpen(false)} aria-label="닫기">×</button></div>
+            <div className={styles.modalHeader}><h2 id="snsd-help-title">{isArchive ? "Archive 사용법" : "SNSDFF 사용법"}</h2><button type="button" onClick={() => setHelpOpen(false)} aria-label="닫기">×</button></div>
             <div className={styles.helpContent}>
               <section className={styles.helpSection}>
                 <h3>대시보드</h3>
-                <p><strong>작품 올리기</strong><span>TXT 파일은 여러 개를 한 번에 선택하거나 끌어놓아 합칠 수 있어요. 처음에는 파일명순으로 정렬되며, 목록을 드래그하거나 화살표로 순서를 바꾼 뒤 제출하세요. 합계 5MB까지 가능하고 설명은 선택입니다.</span></p>
+                <p><strong>작품 올리기</strong><span>{isArchive ? "제목, 그룹명, 씨피와 본문을 입력해 저장하세요. 시리즈를 선택하면 회차를 지정할 수 있고, 본문은 5MB까지 입력할 수 있습니다." : "TXT 파일은 여러 개를 한 번에 선택하거나 끌어놓아 합칠 수 있어요. 처음에는 파일명순으로 정렬되며, 목록을 드래그하거나 화살표로 순서를 바꾼 뒤 제출하세요. 합계 5MB까지 가능하고 설명은 선택입니다."}</span></p>
                 <p><strong>작품 읽기</strong><span>작품 카드를 누르면 뷰어가 열립니다. 커플링 태그를 누르면 같은 태그의 작품을 볼 수 있습니다.</span></p>
                 <p><strong>보관함</strong><span>최근 읽은 작품, 읽는 중인 작품, 북마크한 작품, 오프라인 저장한 작품을 보관함에서 확인하세요.</span></p>
                 <p><strong>댓글</strong><span>댓글 아이콘이나 댓글 미리보기를 누르면 댓글을 확인하고 작성할 수 있습니다. 내가 쓴 댓글은 점 메뉴에서 수정하거나 삭제할 수 있습니다.</span></p>
@@ -1038,10 +1146,10 @@ export default function Snsd() {
                 <p><strong>오프라인 저장</strong><span>작품 카드의 점 메뉴에서 ‘오프라인 저장’을 누르세요. 인터넷이 없어도 보관함의 오프라인 저장 목록에서 읽을 수 있습니다.</span></p>
                 <div className={styles.helpHowTo}>
                   <strong>홈 화면에 추가</strong>
-                  <span className={styles.helpHowToIntro}>오프라인 저장한 작품을 인터넷 없이 읽고 싶다면 SNSDFF를 홈 화면에 추가하세요. 앱을 따로 설치하는 것이 아니라 바로가기를 만드는 기능입니다.</span>
+                  <span className={styles.helpHowToIntro}>오프라인 저장한 작품을 인터넷 없이 읽고 싶다면 {isArchive ? "Archive" : "SNSDFF"}를 홈 화면에 추가하세요. 앱을 따로 설치하는 것이 아니라 바로가기를 만드는 기능입니다.</span>
                   <ol className={styles.helpSteps}>
-                    <li><strong>iPhone</strong><span>Safari에서 SNSDFF를 열고 공유 버튼 → ‘홈 화면에 추가’ → ‘추가’를 누르세요.</span></li>
-                    <li><strong>Android</strong><span>Chrome에서 SNSDFF를 열고 ⋮ 메뉴 → ‘홈 화면에 추가’ 또는 ‘앱 설치’ → ‘추가’를 누르세요.</span></li>
+                    <li><strong>iPhone</strong><span>Safari에서 {isArchive ? "Archive" : "SNSDFF"}를 열고 공유 버튼 → ‘홈 화면에 추가’ → ‘추가’를 누르세요.</span></li>
+                    <li><strong>Android</strong><span>Chrome에서 {isArchive ? "Archive" : "SNSDFF"}를 열고 ⋮ 메뉴 → ‘홈 화면에 추가’ 또는 ‘앱 설치’ → ‘추가’를 누르세요.</span></li>
                   </ol>
                   <span className={styles.helpHowToNote}>작품을 먼저 오프라인 저장해야 인터넷 없이 읽을 수 있습니다.</span>
                 </div>
@@ -1063,6 +1171,7 @@ export default function Snsd() {
             <div className={styles.modalBody}>
               <label>제목<input value={editDraft.title} onChange={event => setEditDraft(current => ({ ...current, title: event.target.value }))} maxLength={120} /></label>
               <label>작가<input value={editDraft.author} onChange={event => setEditDraft(current => ({ ...current, author: event.target.value }))} maxLength={80} /></label>
+              {isArchive && <label>그룹명<input value={editDraft.groupName} onChange={event => setEditDraft(current => ({ ...current, groupName: event.target.value }))} maxLength={80} /></label>}
               <label>커플링<input value={editDraft.pairing} onChange={event => setEditDraft(current => ({ ...current, pairing: event.target.value }))} maxLength={80} /></label>
               <label>설명 (선택)<textarea value={editDraft.reason} onChange={event => setEditDraft(current => ({ ...current, reason: event.target.value }))} rows={3} maxLength={1000} /></label>
             </div>

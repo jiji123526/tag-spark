@@ -35,6 +35,7 @@ export default function SnsdViewer() {
   const paragraphRefs = useRef<Array<HTMLParagraphElement | null>>([]);
   const lastScrollY = useRef(window.scrollY);
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
+  const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
   const [content, setContent] = useState("");
   const [fontSize, setFontSize] = useState(() => Number(window.localStorage.getItem("snsd-reader-font-size")) || 17);
   const [error, setError] = useState("");
@@ -250,6 +251,18 @@ export default function SnsdViewer() {
       if (!contentResponse.ok) throw new Error(await readApiError(contentResponse));
       const loadedContent = await contentResponse.text();
       setWork(loadedWork);
+      const fromArchive = new URLSearchParams(window.location.search).get("from") === "archive";
+      if (fromArchive && loadedWork.series_id) {
+        const seriesResponse = await fetch(snsdApiUrl(`/api/works?collection=archive&seriesId=${loadedWork.series_id}&sort=new&viewer=${encodeURIComponent(getSnsdUserId())}`), { signal: controller.signal });
+        if (seriesResponse.ok) {
+          const archiveWorks = await seriesResponse.json() as SnsdWork[];
+          setSeriesWorks(archiveWorks
+            .filter(candidate => candidate.series_id === loadedWork?.series_id)
+            .sort((a, b) => (a.series_order ?? 0) - (b.series_order ?? 0)));
+        }
+      } else {
+        setSeriesWorks([]);
+      }
       cacheSnsdViewerWork(loadedWork);
       setContent(loadedContent);
       setOfflineRead(!navigator.onLine);
@@ -261,6 +274,14 @@ export default function SnsdViewer() {
     });
     return () => controller.abort();
   }, [id]);
+
+  const moveSeriesEntry = (offset: number) => {
+    if (!work?.series_id || seriesWorks.length < 2) return;
+    const currentIndex = seriesWorks.findIndex(candidate => candidate.id === work.id);
+    const nextWork = seriesWorks[currentIndex + offset];
+    if (!nextWork) return;
+    window.location.href = `/snsd/read/${nextWork.id}?from=archive`;
+  };
 
   useEffect(() => {
     const handleOffline = () => setOfflineRead(true);
@@ -738,15 +759,16 @@ export default function SnsdViewer() {
   };
 
   const returnToList = () => {
-    const openedFromList = new URLSearchParams(window.location.search).get("from") === "list";
-    if (openedFromList) {
+    const from = new URLSearchParams(window.location.search).get("from");
+    const listPath = from === "archive" ? "/archive" : "/snsd";
+    if (from === "list" || from === "archive") {
       window.close();
       window.setTimeout(() => {
-        if (!window.closed) window.location.replace("/snsd");
+        if (!window.closed) window.location.replace(listPath);
       }, 150);
       return;
     }
-    window.location.assign("/snsd");
+    window.location.assign(listPath);
   };
 
   return (
@@ -830,6 +852,13 @@ export default function SnsdViewer() {
           ref={readerArticleRef}
           style={{ fontSize }}
         >
+          {seriesWorks.length > 1 && (
+            <nav className={styles.seriesNavigation} aria-label="시리즈 이동">
+              <button type="button" onClick={() => moveSeriesEntry(-1)} disabled={seriesWorks[0]?.id === work?.id}>‹ 이전</button>
+              <span>{work?.series_order ?? seriesWorks.findIndex(candidate => candidate.id === work?.id) + 1} / {seriesWorks.length}화</span>
+              <button type="button" onClick={() => moveSeriesEntry(1)} disabled={seriesWorks[seriesWorks.length - 1]?.id === work?.id}>다음 ›</button>
+            </nav>
+          )}
           {content && displayParagraphs.map((paragraph, index) => <p className={styles.paragraph} ref={element => { paragraphRefs.current[index] = element; }} key={index}>{renderParagraph(paragraph, index)}</p>)}
         </article>}
       </main>

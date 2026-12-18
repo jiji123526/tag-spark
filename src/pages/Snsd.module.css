@@ -194,6 +194,21 @@
 }
 
 .form input:focus, .form textarea:focus, .commentForm textarea:focus { box-shadow: inset 0 0 0 1px var(--snsd-primary); }
+.seriesPicker { display: flex; flex-direction: column; gap: 6px; }
+.seriesSearchRow { position: relative; display: flex; align-items: center; }
+.seriesSearchRow input { padding-right: 40px; }
+.seriesClearButton { position: absolute; right: 7px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--snsd-muted); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.seriesClearButton:hover { background: var(--snsd-field); color: var(--snsd-text); }
+.newSeriesButton { align-self: flex-start; padding: 0 2px; border: 0; background: transparent; color: var(--snsd-primary); font: inherit; font-size: 12px; cursor: pointer; }
+.newSeriesButton:hover { text-decoration: underline; text-underline-offset: 2px; }
+.seriesResults { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; border: 1px solid var(--snsd-border); border-radius: 8px; background: var(--snsd-elevated); box-shadow: 0 2px 8px var(--snsd-shadow); }
+.seriesResults button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--snsd-border); background: transparent; color: var(--snsd-text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.seriesResults button:last-child { border-bottom: 0; }
+.seriesResults button:hover { background: var(--snsd-field); }
+.seriesResults button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seriesResults button small { flex: 0 0 auto; color: var(--snsd-muted); font-size: 11px; }
+.seriesNoResult { padding: 10px 12px; color: var(--snsd-muted); font-size: 12px; }
+.textCounter { margin-top: -7px; color: var(--snsd-muted); font-size: 12px; text-align: right; }
 .fileInput { display: none; }
 .filePreview { min-width: 0; padding: 10px 11px; border: 1px solid var(--snsd-border); border-radius: 8px; background: var(--snsd-subtle); }
 .filePreviewHeader { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

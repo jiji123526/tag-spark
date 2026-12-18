@@ -74,6 +74,9 @@ function downloadFilename(work: { title: string; author: string; pairing: string
 
 async function listWorks(request: Request, env: Env, url: URL) {
   const viewer = url.searchParams.get("viewer")?.trim().slice(0, 100) ?? "";
+  const collection = url.searchParams.get("collection") === "archive" ? "archive" : "snsd";
+  const seriesIdValue = url.searchParams.get("seriesId") ?? "";
+  const seriesId = seriesIdValue ? parseId(seriesIdValue) : null;
   const order = url.searchParams.get("sort") === "new"
     ? "w.created_at DESC"
     : "score DESC, w.created_at DESC";
@@ -89,30 +92,57 @@ async function listWorks(request: Request, env: Env, url: URL) {
       GROUP BY work_id
     )
     SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename,
-      w.file_size, w.chapter_count, w.created_at,
+      w.file_size, w.chapter_count, w.created_at, w.collection, w.group_name,
+      w.series_id, w.series_order, s.title AS series_title,
       COALESCE(lc.score, 0) AS score,
       COALESCE(cc.comment_count, 0) AS comment_count,
       (SELECT preview.content FROM comments preview WHERE preview.work_id = w.id ORDER BY preview.created_at ASC, preview.id ASC LIMIT 1) AS preview_comment,
       CASE WHEN w.created_by = ? THEN 1 ELSE 0 END AS is_owner
     FROM works w
+    LEFT JOIN archive_series s ON s.id = w.series_id
     LEFT JOIN like_counts lc ON lc.work_id = w.id
     LEFT JOIN comment_counts cc ON cc.work_id = w.id
+    WHERE w.collection = ? ${collection === "archive" && seriesId ? "AND w.series_id = ?" : ""}
     ORDER BY ${order}
-  `).bind(viewer).all();
+  `).bind(viewer, collection, ...(collection === "archive" && seriesId ? [seriesId] : [])).all();
   return json(request, env, result.results);
 }
 
 async function createWork(request: Request, env: Env) {
   const form = await request.formData();
   const title = cleanText(form.get("title"), 120);
-  const author = cleanText(form.get("author"), 80);
+  const collection = cleanText(form.get("collection"), 20) || "snsd";
+  const author = cleanText(form.get("author"), 80) || (collection === "archive" ? "익명" : "");
+  const groupName = cleanText(form.get("groupName"), 80);
   const pairing = cleanText(form.get("pairing"), 80);
   const reason = cleanText(form.get("reason"), 1000);
   const createdBy = cleanText(form.get("createdBy"), 100);
+  const seriesIdValue = cleanText(form.get("seriesId"), 20);
+  const seriesOrderValue = cleanText(form.get("seriesOrder"), 20);
   const file = form.get("file");
+  const seriesId = seriesIdValue ? parseId(seriesIdValue) : null;
+  const requestedSeriesOrder = seriesOrderValue ? Number(seriesOrderValue) : null;
 
-  if (!title || !author || !pairing || !createdBy || !(file instanceof File)) {
+  if (!["snsd", "archive"].includes(collection) || !title || !author || !pairing || !createdBy || !(file instanceof File)) {
     return json(request, env, { error: "모든 필수 항목을 입력해주세요." }, 400);
+  }
+  if (collection === "archive" && !groupName) {
+    return json(request, env, { error: "그룹명을 입력해주세요." }, 400);
+  }
+  if (seriesIdValue && !seriesId) {
+    return json(request, env, { error: "잘못된 시리즈입니다." }, 400);
+  }
+  if (seriesOrderValue && (!Number.isInteger(requestedSeriesOrder) || requestedSeriesOrder! < 1)) {
+    return json(request, env, { error: "회차는 1 이상의 숫자여야 합니다." }, 400);
+  }
+  let seriesOrder = requestedSeriesOrder;
+  if (collection === "archive" && seriesId) {
+    const series = await env.tagspark_snsd.prepare("SELECT id FROM archive_series WHERE id = ?").bind(seriesId).first();
+    if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
+    if (seriesOrder === null) {
+      const last = await env.tagspark_snsd.prepare("SELECT COALESCE(MAX(series_order), 0) + 1 AS next_order FROM works WHERE series_id = ?").bind(seriesId).first<{ next_order: number }>();
+      seriesOrder = last?.next_order ?? 1;
+    }
   }
   if (!file.name.toLowerCase().endsWith(".txt") || (file.type && !file.type.startsWith("text/plain"))) {
     return json(request, env, { error: "TXT 파일만 업로드할 수 있습니다." }, 400);
@@ -140,14 +170,44 @@ async function createWork(request: Request, env: Env) {
 
   try {
     const result = await env.tagspark_snsd.prepare(`
-      INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy).run();
+      INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, collection === "archive" ? seriesId : null, collection === "archive" ? seriesOrder : null).run();
     return json(request, env, { id: result.meta.last_row_id }, 201);
   } catch (error) {
     await env.FILES.delete(objectKey);
     throw error;
   }
+}
+
+async function listArchiveSeries(request: Request, env: Env) {
+  const url = new URL(request.url);
+  const query = url.searchParams.get("q")?.trim().slice(0, 120) ?? "";
+  const limitValue = Number(url.searchParams.get("limit"));
+  const limit = Number.isInteger(limitValue) && limitValue > 0 ? Math.min(limitValue, 20) : 20;
+  const result = await env.tagspark_snsd.prepare(`
+    SELECT s.id, s.title, COUNT(w.id) AS work_count
+    FROM archive_series s
+    LEFT JOIN works w ON w.series_id = s.id
+    ${query ? "WHERE s.title LIKE ?" : ""}
+    GROUP BY s.id, s.title
+    ORDER BY s.created_at DESC, s.id DESC
+    LIMIT ?
+  `).bind(...(query ? [`%${query}%`, limit] : [limit])).all();
+  return json(request, env, result.results);
+}
+
+async function createArchiveSeries(request: Request, env: Env) {
+  const body = await request.json<{ title?: string; description?: string; createdBy?: string }>();
+  const title = body.title?.trim().slice(0, 120) ?? "";
+  const description = body.description?.trim().slice(0, 1000) ?? "";
+  const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
+  if (!title || !createdBy) return json(request, env, { error: "시리즈 이름을 입력해주세요." }, 400);
+  const result = await env.tagspark_snsd.prepare(`
+    INSERT INTO archive_series (title, description, created_by)
+    VALUES (?, ?, ?)
+  `).bind(title, description, createdBy).run();
+  return json(request, env, { id: result.meta.last_row_id, title, description }, 201);
 }
 
 async function recalculateChapterCounts(request: Request, env: Env, url: URL) {
@@ -208,11 +268,13 @@ async function getWork(request: Request, env: Env, workId: number) {
       GROUP BY work_id
     )
     SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename,
-      w.file_size, w.chapter_count, w.created_at,
+      w.file_size, w.chapter_count, w.created_at, w.collection, w.group_name,
+      w.series_id, w.series_order, s.title AS series_title,
       COALESCE(lc.score, 0) AS score,
       COALESCE(cc.comment_count, 0) AS comment_count,
       (SELECT preview.content FROM comments preview WHERE preview.work_id = w.id ORDER BY preview.created_at ASC, preview.id ASC LIMIT 1) AS preview_comment
     FROM works w
+    LEFT JOIN archive_series s ON s.id = w.series_id
     LEFT JOIN like_counts lc ON lc.work_id = w.id
     LEFT JOIN comment_counts cc ON cc.work_id = w.id
     WHERE w.id = ?
@@ -418,20 +480,22 @@ async function deleteComment(request: Request, env: Env, workId: number, comment
 }
 
 async function updateWork(request: Request, env: Env, workId: number) {
-  const body = await request.json<{ title?: string; author?: string; pairing?: string; reason?: string; createdBy?: string }>();
+  const body = await request.json<{ title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string }>();
   const title = body.title?.trim().slice(0, 120) ?? "";
   const author = body.author?.trim().slice(0, 80) ?? "";
+  const groupName = body.groupName?.trim().slice(0, 80) ?? "";
   const pairing = body.pairing?.trim().slice(0, 80) ?? "";
   const reason = body.reason?.trim().slice(0, 1000) ?? "";
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
   if (!title || !author || !pairing || !createdBy) {
     return json(request, env, { error: "모든 필수 항목을 입력해주세요." }, 400);
   }
-  const existing = await env.tagspark_snsd.prepare("SELECT created_by FROM works WHERE id = ?").bind(workId).first<{ created_by: string }>();
+  const existing = await env.tagspark_snsd.prepare("SELECT created_by, collection FROM works WHERE id = ?").bind(workId).first<{ created_by: string; collection: string }>();
   if (!existing) return json(request, env, { error: "작품을 찾을 수 없습니다." }, 404);
   if (existing.created_by !== createdBy) return json(request, env, { error: "작성자만 수정할 수 있습니다." }, 403);
-  await env.tagspark_snsd.prepare("UPDATE works SET title = ?, author = ?, pairing = ?, reason = ? WHERE id = ?")
-    .bind(title, author, pairing, reason, workId).run();
+  if (existing.collection === "archive" && !groupName) return json(request, env, { error: "그룹명을 입력해주세요." }, 400);
+  await env.tagspark_snsd.prepare("UPDATE works SET title = ?, author = ?, group_name = CASE WHEN collection = 'archive' THEN ? ELSE group_name END, pairing = ?, reason = ? WHERE id = ?")
+    .bind(title, author, groupName, pairing, reason, workId).run();
   return json(request, env, { success: true });
 }
 
@@ -454,7 +518,13 @@ export default {
     const parts = url.pathname.split("/").filter(Boolean);
 
     try {
-      if (parts[0] !== "api" || parts[1] !== "works") return json(request, env, { error: "Not found" }, 404);
+      if (parts[0] !== "api") return json(request, env, { error: "Not found" }, 404);
+      if (parts[1] === "series") {
+        if (request.method === "GET") return listArchiveSeries(request, env);
+        if (request.method === "POST") return createArchiveSeries(request, env);
+        return json(request, env, { error: "Method not allowed" }, 405);
+      }
+      if (parts[1] !== "works") return json(request, env, { error: "Not found" }, 404);
       if (parts.length === 2 && request.method === "GET") return listWorks(request, env, url);
       if (parts.length === 2 && request.method === "POST") return createWork(request, env);
       if (parts.length === 3 && parts[2] === "recalculate-chapters" && request.method === "POST") {

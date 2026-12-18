@@ -12,6 +12,11 @@ export type SnsdWork = {
   comment_count: number;
   preview_comment?: string | null;
   is_owner?: number | boolean;
+  collection?: "snsd" | "archive";
+  group_name?: string | null;
+  series_id?: number | null;
+  series_order?: number | null;
+  series_title?: string | null;
 };
 
 export type SnsdComment = {

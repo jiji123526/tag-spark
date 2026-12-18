@@ -11,6 +11,7 @@ import List from "./pages/List";
 import WeatherTest from "./pages/WeatherTest";
 import TagComparison from "./pages/TagComparison";
 import Snsd from "./pages/Snsd";
+import Archive from "./pages/Archive";
 import SnsdViewer from "./pages/SnsdViewer";
 
 const isMobile =
@@ -29,6 +30,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/weather-test": "🧪 Weather Controls",
   "/tag-comparison": "태그 비교",
   "/snsd": "SNSDFF",
+  "/archive": "Archive",
 };
 
 const AppRoutes = () => {
@@ -54,6 +56,7 @@ const AppRoutes = () => {
       <Route path="/weather-test" element={<WeatherTest />} />
       <Route path="/tag-comparison" element={<TagComparison />} />
       <Route path="/snsd" element={<Snsd />} />
+      <Route path="/archive" element={<Archive />} />
       <Route path="/snsd/view/:id" element={<SnsdViewer />} />
       <Route path="/snsd/read/:id" element={<SnsdViewer />} />
       <Route path="*" element={<NotFound />} />

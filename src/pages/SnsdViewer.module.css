@@ -35,6 +35,9 @@
 .renameTrigger { -webkit-touch-callout: none; user-select: none; }
 .paragraph { margin: 0; }
 .paragraph + .paragraph { margin-top: 1.95em; }
+.seriesNavigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 32px; padding: 10px 12px; border: 1px solid var(--viewer-border); border-radius: 10px; color: var(--viewer-muted); font-size: 13px; }
+.seriesNavigation button { padding: 4px 0; border: 0; background: transparent; color: var(--viewer-text); font: inherit; font-weight: 600; cursor: pointer; }
+.seriesNavigation button:disabled { color: var(--viewer-muted); cursor: default; opacity: .45; }
 .searchMatch { border-radius: 3px; background: rgba(255, 202, 58, .45); color: inherit; }
 .searchMatchActive { background: var(--viewer-text); color: var(--viewer-surface); }
 .error { color: #f33d4d; text-align: center; }
