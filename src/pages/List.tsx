@@ -268,9 +268,11 @@ const MobileHeader = () => {
           {filtered.map((r) => (
             <a
               key={r.id}
-              href={r.source_url}
+              href={r.deleted ? undefined : r.source_url}
               target="_blank"
               rel="noopener noreferrer"
+              aria-disabled={r.deleted}
+              tabIndex={r.deleted ? -1 : undefined}
               className={`${styles.mobilelistThread} ${r.deleted ? styles.deletedWork : ''}`}
             >
               <div className={styles.mobilelistcontent}>

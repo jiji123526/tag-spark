@@ -287,6 +287,8 @@
 
 .deletedWork {
     opacity: 0.45;
+    pointer-events: none;
+    cursor: default;
 }
 .mobilelistcontent {
     flex: 1;
