@@ -42,7 +42,10 @@ function detectTextEncoding(bytes: Uint8Array) {
     let evenNuls = 0;
     let oddNuls = 0;
     for (let i = 0; i < bytes.length; i += 1) {
-      if (bytes[i] === 0) i % 2 === 0 ? evenNuls++ : oddNuls++;
+      if (bytes[i] === 0) {
+        if (i % 2 === 0) evenNuls += 1;
+        else oddNuls += 1;
+      }
     }
     if (oddNuls > bytes.length * 0.08 && oddNuls > evenNuls * 3) return 1;
     if (evenNuls > bytes.length * 0.08 && evenNuls > oddNuls * 3) return 2;
@@ -124,7 +127,7 @@ function pairingTags(value: string) {
 }
 
 function downloadFilename(work: SnsdWork) {
-  const safePart = (value: string) => value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+  const safePart = (value: string) => Array.from(value.replace(/[\\/:*?"<>|]/g, " "), character => character.charCodeAt(0) < 32 ? " " : character).join("").replace(/\s+/g, " ").trim();
   const pairing = safePart(work.pairing) || "커플링 미상";
   const title = safePart(work.title.replace(/\.txt$/i, "")) || "제목 없음";
   const author = safePart(work.author) || "작가 미상";
@@ -595,7 +598,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     const scoreDelta = liked ? 1 : -1;
     const updateVoted = (nextLiked: boolean) => setVoted(current => {
       const next = new Set(current);
-      nextLiked ? next.add(workId) : next.delete(workId);
+      if (nextLiked) next.add(workId);
+      else next.delete(workId);
       window.localStorage.setItem("snsd-voted-ids", JSON.stringify([...next]));
       return next;
     });
@@ -729,7 +733,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   const toggleBookmark = (workId: number) => {
     setBookmarked(current => {
       const next = new Set(current);
-      next.has(workId) ? next.delete(workId) : next.add(workId);
+      if (next.has(workId)) next.delete(workId);
+      else next.add(workId);
       window.localStorage.setItem("snsd-bookmarked-ids", JSON.stringify([...next]));
       return next;
     });
