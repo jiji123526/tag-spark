@@ -32,6 +32,7 @@ function readNameReplacementRules(workId?: string) {
 
 export default function SnsdViewer() {
   const { id } = useParams();
+  const isArchiveViewer = new URLSearchParams(window.location.search).get("from") === "archive";
   const paragraphRefs = useRef<Array<HTMLParagraphElement | null>>([]);
   const lastScrollY = useRef(window.scrollY);
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
@@ -154,7 +155,11 @@ export default function SnsdViewer() {
   }, [id]);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || isArchiveViewer) {
+      setManualChapters([]);
+      setManualChaptersLoaded(true);
+      return;
+    }
     const controller = new AbortController();
     setManualChapters([]);
     setManualChaptersLoaded(false);
@@ -170,7 +175,7 @@ export default function SnsdViewer() {
         }
       });
     return () => controller.abort();
-  }, [id]);
+  }, [id, isArchiveViewer]);
 
   useEffect(() => {
     if (!chapterEditMode) return;
@@ -623,6 +628,12 @@ export default function SnsdViewer() {
   };
 
   const openChapterList = () => {
+    if (isArchiveViewer) {
+      setChaptersOpen(true);
+      setSearchOpen(false);
+      setFontSizeOpen(false);
+      return;
+    }
     if (chapters === null) setChapters(detectSnsdChapters(paragraphs));
     const readingLine = window.innerHeight * 0.28;
     let visibleParagraph = 0;
@@ -633,6 +644,16 @@ export default function SnsdViewer() {
     setChaptersOpen(true);
     setSearchOpen(false);
     setFontSizeOpen(false);
+  };
+
+  const archiveSeriesEntries = isArchiveViewer && work
+    ? (seriesWorks.length ? seriesWorks : [work])
+    : [];
+
+  const openArchiveSeriesEntry = (entry: SnsdWork) => {
+    setChaptersOpen(false);
+    if (entry.id === work?.id) return;
+    window.location.href = `/snsd/read/${entry.id}?from=archive`;
   };
 
   const displayedChapters = useMemo(() => {
@@ -866,48 +887,63 @@ export default function SnsdViewer() {
         <div className={styles.chapterOverlay} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
           <section className={styles.chapterSheet} role="dialog" aria-modal="true" aria-labelledby="chapter-title">
             <div className={styles.chapterSheetHeader}>
-              <h2 id="chapter-title">{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</h2>
+              <h2 id="chapter-title">{isArchiveViewer ? `${work?.series_title || "시리즈"} · ${archiveSeriesEntries.length}화` : <>{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</>}</h2>
               <div className={styles.chapterHeaderActions}>
                 <button type="button" onClick={() => setChaptersOpen(false)} aria-label="닫기">×</button>
               </div>
             </div>
             <div className={styles.chapterList}>
-              {(chapters === null || (chapters.length === 0 && !manualChaptersLoaded)) && <p className={styles.emptyChapters}>목차를 준비 중입니다…</p>}
-              {chapters?.length === 0 && manualChaptersLoaded && manualChapters.length === 0 && (
-                <div className={styles.emptyChapters}>
-                  <p>감지된 목차가 없습니다.</p>
-                  <span>본문에서 제목을 선택해 공용 목차에 추가할 수 있어요.</span>
-                  <button type="button" onClick={startChapterEditMode}>목차 추가하기</button>
-                </div>
-              )}
-              {displayedChapters.map((chapter, index) => (
-                <div key={chapter.id}>
-                  {chapterPartCount > 1 && chapter.part && (index === 0 || chapter.part !== displayedChapters[index - 1]?.part) && (
-                    <h3 className={styles.chapterPartTitle}>파트 {chapter.part}</h3>
-                  )}
-                  <div className={styles.chapterItem}>
+              {isArchiveViewer ? (
+                archiveSeriesEntries.map((entry, index) => (
+                  <div className={styles.chapterItem} key={entry.id}>
                     <button
-                      className={`${styles.chapterLocation} ${chapter.paragraph < currentParagraph ? styles.chapterRead : ""}`}
+                      className={`${styles.chapterLocation} ${entry.id === work?.id ? styles.chapterCurrent : ""}`}
                       type="button"
-                      onClick={() => goToChapter(chapter)}
-                      aria-label={`${chapter.label}${chapter.paragraph < currentParagraph ? ", 읽음" : ""}`}
-                    ><strong>{index + 1}</strong><span>{chapter.label}</span></button>
-                    {chapterManagementMode && (!chapter.manualChapterId || chapter.canManage) && (
-                      <div className={styles.chapterManageButtons}>
-                        <button type="button" onClick={() => startChapterRelocation(chapter)}>수정</button>
-                        {chapter.manualChapterId && chapter.canManage && <button type="button" onClick={() => removeChapter(chapter.manualChapterId!)}>삭제</button>}
-                      </div>
-                    )}
+                      onClick={() => openArchiveSeriesEntry(entry)}
+                      aria-current={entry.id === work?.id ? "page" : undefined}
+                    ><strong>{entry.series_order ?? index + 1}</strong><span>{entry.title}</span></button>
                   </div>
-                </div>
-              ))}
-              {chapterManagementMode && (
-                <button className={styles.chapterAddAtEnd} type="button" onClick={startChapterEditMode}>＋ 장 추가</button>
+                ))
+              ) : (
+                <>
+                  {(chapters === null || (chapters.length === 0 && !manualChaptersLoaded)) && <p className={styles.emptyChapters}>목차를 준비 중입니다…</p>}
+                  {chapters?.length === 0 && manualChaptersLoaded && manualChapters.length === 0 && (
+                    <div className={styles.emptyChapters}>
+                      <p>감지된 목차가 없습니다.</p>
+                      <span>본문에서 제목을 선택해 공용 목차에 추가할 수 있어요.</span>
+                      <button type="button" onClick={startChapterEditMode}>목차 추가하기</button>
+                    </div>
+                  )}
+                  {displayedChapters.map((chapter, index) => (
+                    <div key={chapter.id}>
+                      {chapterPartCount > 1 && chapter.part && (index === 0 || chapter.part !== displayedChapters[index - 1]?.part) && (
+                        <h3 className={styles.chapterPartTitle}>파트 {chapter.part}</h3>
+                      )}
+                      <div className={styles.chapterItem}>
+                        <button
+                          className={`${styles.chapterLocation} ${chapter.paragraph < currentParagraph ? styles.chapterRead : ""}`}
+                          type="button"
+                          onClick={() => goToChapter(chapter)}
+                          aria-label={`${chapter.label}${chapter.paragraph < currentParagraph ? ", 읽음" : ""}`}
+                        ><strong>{index + 1}</strong><span>{chapter.label}</span></button>
+                        {chapterManagementMode && (!chapter.manualChapterId || chapter.canManage) && (
+                          <div className={styles.chapterManageButtons}>
+                            <button type="button" onClick={() => startChapterRelocation(chapter)}>수정</button>
+                            {chapter.manualChapterId && chapter.canManage && <button type="button" onClick={() => removeChapter(chapter.manualChapterId!)}>삭제</button>}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {chapterManagementMode && (
+                    <button className={styles.chapterAddAtEnd} type="button" onClick={startChapterEditMode}>＋ 장 추가</button>
+                  )}
+                </>
               )}
             </div>
-            <div className={styles.chapterFooter}>
+            {!isArchiveViewer && <div className={styles.chapterFooter}>
               <button type="button" onClick={() => { setChapterManagementMode(mode => !mode); setChapterMessage(""); }}>{chapterManagementMode ? "수정 완료" : "목차 수정하기"}</button>
-            </div>
+            </div>}
           </section>
         </div>
       )}
