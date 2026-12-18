@@ -33,6 +33,11 @@ export default async function handler(req, res) {
       SELECT id, source_url, posted_at
       FROM works
       WHERE posted_at IS NOT NULL AND views > 0
+        AND NOT EXISTS (
+          SELECT 1
+          FROM work_tags
+          WHERE work_id = works.id AND tag_id = 900
+        )
       ORDER BY id
       LIMIT ${remaining}
       OFFSET ${offset}

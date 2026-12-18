@@ -37,6 +37,13 @@ async function markAsDeleted(sql, workId) {
   `;
 }
 
+async function clearDeletedMarker(sql, workId) {
+  await sql`
+    DELETE FROM work_tags
+    WHERE work_id = ${workId} AND tag_id = 900
+  `;
+}
+
 export async function scrapeWork({ work, sql, fetchImpl = fetch }) {
   try {
     const response = await fetchImpl(work.source_url, {
@@ -76,6 +83,10 @@ export async function scrapeWork({ work, sql, fetchImpl = fetch }) {
       ({ views, likes, comments } = extractSinglePostMetrics(html));
     }
 
+    // A previously unavailable work may have been reuploaded at the same URL.
+    // A successful, non-deleted response makes it eligible for recommendations again.
+    await clearDeletedMarker(sql, work.id);
+
     const postedAt = isSeries || !work.posted_at
       ? await extractPostedAt({
         sourceUrl: work.source_url,
@@ -91,9 +102,21 @@ export async function scrapeWork({ work, sql, fetchImpl = fetch }) {
 
     await sql`
       UPDATE works SET
-        views = COALESCE(${views}, views),
-        likes = COALESCE(${likes}, likes),
-        comments = COALESCE(${comments}, comments),
+        views = CASE
+          WHEN ${views}::integer IS NULL THEN views
+          WHEN views IS NULL OR ${views}::integer > views THEN ${views}::integer
+          ELSE views
+        END,
+        likes = CASE
+          WHEN ${likes}::integer IS NULL THEN likes
+          WHEN likes IS NULL OR ${likes}::integer > likes THEN ${likes}::integer
+          ELSE likes
+        END,
+        comments = CASE
+          WHEN ${comments}::integer IS NULL THEN comments
+          WHEN comments IS NULL OR ${comments}::integer > comments THEN ${comments}::integer
+          ELSE comments
+        END,
         posted_at = COALESCE(${postedAt}::timestamptz, posted_at)
       WHERE id = ${work.id}
     `;
@@ -119,12 +142,6 @@ export async function runScrapeAll({
     FROM works w
     WHERE w.source_url IS NOT NULL
       AND TRIM(w.source_url) <> ''
-      AND NOT EXISTS (
-        SELECT 1
-        FROM work_tags wt
-        WHERE wt.work_id = w.id
-          AND wt.tag_id = 900
-      )
     ORDER BY w.id
   `;
 
