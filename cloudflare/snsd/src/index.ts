@@ -184,7 +184,7 @@ async function listArchiveSeries(request: Request, env: Env) {
   const url = new URL(request.url);
   const query = url.searchParams.get("q")?.trim().slice(0, 120) ?? "";
   const limitValue = Number(url.searchParams.get("limit"));
-  const limit = Number.isInteger(limitValue) && limitValue > 0 ? Math.min(limitValue, 20) : 20;
+  const limit = Number.isInteger(limitValue) && limitValue > 0 ? Math.min(limitValue, 1000) : 20;
   const result = await env.tagspark_snsd.prepare(`
     SELECT s.id, s.title, COUNT(w.id) AS work_count
     FROM archive_series s
