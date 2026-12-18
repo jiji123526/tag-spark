@@ -158,6 +158,43 @@
   text-align: left;
 }
 
+.newWorkList {
+  max-height: min(42vh, 360px);
+  overflow-y: auto;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 0 16px 12px;
+}
+
+.pageButton {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.06);
+  color: #007AFF;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pageButton:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.pageIndicator {
+  min-width: 34px;
+  color: rgba(60, 60, 67, 0.6);
+  font-size: 12px;
+  text-align: center;
+}
+
 .workItem {
   background: rgba(0, 0, 0, 0.04);
   border-radius: 10px;
@@ -185,6 +222,14 @@
 .workAuthor {
   font-size: 12px;
   color: rgba(60, 60, 67, 0.6);
+}
+
+.workTags {
+  overflow: hidden;
+  color: rgba(60, 60, 67, 0.55);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .noResult {

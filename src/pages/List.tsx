@@ -1,10 +1,11 @@
 import { useNavigate } from 'react-router-dom';
-import { useRef, useState, KeyboardEvent, useMemo } from 'react';
+import { useEffect, useRef, useState, KeyboardEvent, useMemo } from 'react';
 import { useQuery } from "@tanstack/react-query";
 import ContextMenu from "../components/ContextMenu";
 import SortMenu, { SortMenuItem } from "../components/SortMenu";
 import AddWorkCompose from "../components/AddWorkCompose";
 import EditWorkTags from "../components/EditWorkTags";
+import NewWorksPopup from "../components/NewWorksPopup";
 import styles from './List.module.css';
 import backIcon from "../assets/icons/index/back.svg";
 import menuIcon from "../assets/icons/index/menu.svg";
@@ -20,10 +21,10 @@ import { recoDataQueryOptions } from "@/lib/queries";
 
 const NEW_WORK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-function isNewWork(postedAt: string | null) {
-  if (!postedAt) return false;
+function isWithinSevenDays(timestamp: string | null) {
+  if (!timestamp) return false;
 
-  const age = Date.now() - Date.parse(postedAt);
+  const age = Date.now() - Date.parse(timestamp);
   return Number.isFinite(age) && age >= 0 && age <= NEW_WORK_WINDOW_MS;
 }
 
@@ -39,6 +40,8 @@ const MobileHeader = () => {
   const [composeOpen, setComposeOpen] = useState(false);
   const [editTagsOpen, setEditTagsOpen] = useState(false);
   const [pencilMenuOpen, setPencilMenuOpen] = useState(false);
+  const [newWorksDialogOpen, setNewWorksDialogOpen] = useState(false);
+  const newWorksDialogShown = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   const compareByAuthorTitle = (a: {author: string; title: string}, b: {author: string; title: string}) => {
@@ -93,8 +96,23 @@ const MobileHeader = () => {
       likes: w.likes,
       comments: w.comments,
       posted_at: w.posted_at,
+      created_at: w.created_at,
     }));
   }, [data]);
+
+  const newWorks = useMemo(
+    () => rows
+      .filter((work) => isWithinSevenDays(work.created_at))
+      .sort((a, b) => Date.parse(b.created_at ?? '') - Date.parse(a.created_at ?? '')),
+    [rows],
+  );
+
+  useEffect(() => {
+    if (newWorksDialogShown.current || !data || newWorks.length === 0) return;
+
+    newWorksDialogShown.current = true;
+    setNewWorksDialogOpen(true);
+  }, [data, newWorks]);
 
   const filtered = useMemo(() => {
     const k = q.trim().toLowerCase();
@@ -253,7 +271,7 @@ const MobileHeader = () => {
                 <div className={styles.contactTime}>
                   <div className={styles.contactName}>
                     {r.title}
-                    {isNewWork(r.posted_at) && (
+                    {isWithinSevenDays(r.posted_at) && (
                       <span className={styles.newBadge}>New</span>
                     )}
                   </div>
@@ -341,6 +359,9 @@ const MobileHeader = () => {
       )}
       <AddWorkCompose open={composeOpen} onOpenChange={setComposeOpen} />
       <EditWorkTags open={editTagsOpen} onOpenChange={setEditTagsOpen} onSaved={() => void refetch()} />
+      {newWorksDialogOpen && (
+        <NewWorksPopup works={newWorks} onClose={() => setNewWorksDialogOpen(false)} />
+      )}
     </>
   );
 }

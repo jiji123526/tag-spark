@@ -16,6 +16,7 @@ export type Work = {
   likes: number;
   comments: number;
   posted_at: string | null;
+  created_at: string | null;
 };
 
 export type WorkTag = {
