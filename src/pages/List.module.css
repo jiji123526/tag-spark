@@ -284,6 +284,10 @@
     padding: 0px 0px 0px var(--padding-28);
     box-sizing: border-box;
 }
+
+.deletedWork {
+    opacity: 0.45;
+}
 .mobilelistcontent {
     flex: 1;
     border-top: 0.5px solid var(--color-darkslategray-100);

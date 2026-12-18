@@ -65,6 +65,11 @@ const MobileHeader = () => {
 
     const tagById = new Map(data.tags.map((t) => [t.id, t]));
     const byWork = new Map<number, Tag[]>();
+    const deletedWorkIds = new Set(
+      data.workTags
+        .filter((workTag) => workTag.tag_id === 900)
+        .map((workTag) => workTag.work_id),
+    );
     for (const m of data.workTags) {
       const tag = tagById.get(m.tag_id);
       if (!tag) continue;
@@ -84,6 +89,7 @@ const MobileHeader = () => {
       author_aliases: w.author_aliases ?? [],
       author: w.author,
       source_url: w.source_url,
+      deleted: deletedWorkIds.has(w.id),
       tags: (byWork.get(w.id) ?? [])
         .filter((t) => t.id !== 900)
         .sort((a, b) => {
@@ -265,7 +271,7 @@ const MobileHeader = () => {
               href={r.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              className={styles.mobilelistThread}
+              className={`${styles.mobilelistThread} ${r.deleted ? styles.deletedWork : ''}`}
             >
               <div className={styles.mobilelistcontent}>
                 <div className={styles.contactTime}>
