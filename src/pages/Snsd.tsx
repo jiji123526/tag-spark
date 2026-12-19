@@ -1360,6 +1360,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           <button className={sort === "new" ? styles.active : ""} onClick={() => setSort("new")} type="button">최신순</button>
           <button className={sort === "top" ? styles.active : ""} onClick={() => setSort("top")} type="button">추천순</button>
           <button className={sort === "library" ? styles.active : ""} onClick={() => setSort("library")} type="button">보관함</button>
+          <span className={styles.sortCount} aria-label={`작품 ${visibleCards.length}개`}>{visibleCards.length}</span>
         </nav>
         {sort === "library" && (
           <div className={styles.libraryBar} aria-label="보관함 종류">

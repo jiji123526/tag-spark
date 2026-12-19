@@ -315,6 +315,7 @@
 
 .sortBar button.active { color: var(--snsd-text); font-weight: 600; }
 .sortBar button.active::after { position: absolute; bottom: 0; left: 0; width: 100%; height: 2px; background: var(--snsd-text); content: ""; }
+.sortCount { flex: 0 0 auto; margin-left: auto; padding-left: 12px; color: var(--snsd-muted); font-size: 12px; white-space: nowrap; }
 .libraryBar {
   position: sticky;
   top: 100px;
