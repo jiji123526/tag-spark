@@ -511,7 +511,6 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     const requestId = ++seriesSelectionRequestRef.current;
     setSeriesChoice(String(item.id));
     setSeriesQuery(item.title);
-    setTitle(item.title);
     setAuthor(item.author ?? "");
     setGroupName(item.group_name ?? "");
     setPairing(item.pairing ?? "");
@@ -526,7 +525,6 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         .filter(work => work.series_id === item.id)
         .sort((a, b) => (a.series_order ?? 0) - (b.series_order ?? 0))[0];
       if (existingWork) {
-        setTitle(existingWork.series_title || item.title);
         setAuthor(existingWork.author);
         setGroupName(existingWork.group_name ?? "");
         setPairing(existingWork.pairing);
