@@ -17,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CHILD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+\.md)\)")
 METADATA_RE = re.compile(r"^(CP|Author|완|그룹):")
+PLACEHOLDER_GROUP = "미지정"
+PLACEHOLDER_PAIRING = "미지정"
 
 
 def request_json(url, method="GET", payload=None, headers=None):
@@ -124,18 +126,16 @@ def load_export(zip_path):
     roots = [name for name in names if name.startswith("Reading List/Media/") and name.endswith(".md") and name.count("/") == 2]
     works = []
     skipped = []
+    placeholder_count = 0
     for root in sorted(roots):
         root_text = archive.read(root).decode("utf-8", "replace")
         title = markdown_title(root_text)
-        row = rows_by_name.get(title)
-        if not row:
-            skipped.append((title or root, "CSV metadata not found"))
-            continue
-        group = row.get("그룹", "").strip()
-        pairing = row.get("CP", "").strip()
-        if not group or not pairing:
-            skipped.append((title, "missing group or CP"))
-            continue
+        title = title or "제목 없음"
+        row = rows_by_name.get(title) or {}
+        group = row.get("그룹", "").strip() or PLACEHOLDER_GROUP
+        pairing = row.get("CP", "").strip() or PLACEHOLDER_PAIRING
+        if not rows_by_name.get(title) or not row.get("그룹", "").strip() or not row.get("CP", "").strip():
+            placeholder_count += 1
         links = CHILD_LINK_RE.findall(root_text)
         children = []
         for link in links:
@@ -168,8 +168,15 @@ def load_export(zip_path):
                     "body": body,
                 })
             else:
-                skipped.append((title, "no body"))
-    return works, skipped
+                works.append({
+                    "title": title,
+                    "group": group,
+                    "pairing": pairing,
+                    "author": author,
+                    "body": "본문 없음",
+                })
+                placeholder_count += 1
+    return works, skipped, placeholder_count
 
 
 def main():
@@ -181,10 +188,11 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    grouped, skipped = load_export(args.zip_path)
+    grouped, skipped, placeholder_count = load_export(args.zip_path)
     total = sum(len(item.get("children", [])) if "children" in item else 1 for item in grouped)
     print(f"prepared {len(grouped)} source entries -> {total} Archive works")
     print(f"skipped {len(skipped)} entries")
+    print(f"using placeholders for {placeholder_count} entries")
     if skipped:
         for title, reason in skipped[:20]:
             print(f"  skip: {title} ({reason})")
