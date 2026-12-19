@@ -210,6 +210,25 @@ async function createArchiveSeries(request: Request, env: Env) {
   return json(request, env, { id: result.meta.last_row_id, title, description }, 201);
 }
 
+async function assignWorkToSeries(request: Request, env: Env, workId: number, seriesId: number) {
+  const body = await request.json<{ seriesOrder?: number; createdBy?: string }>();
+  const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
+  const seriesOrder = body.seriesOrder;
+  if (!createdBy || !Number.isInteger(seriesOrder) || seriesOrder < 1) {
+    return json(request, env, { error: "작성자와 올바른 회차가 필요합니다." }, 400);
+  }
+  const work = await env.tagspark_snsd.prepare("SELECT created_by, collection FROM works WHERE id = ?")
+    .bind(workId).first<{ created_by: string; collection: string }>();
+  if (!work) return json(request, env, { error: "작품을 찾을 수 없습니다." }, 404);
+  if (work.collection !== "archive") return json(request, env, { error: "Archive 작품만 시리즈에 넣을 수 있습니다." }, 400);
+  if (work.created_by !== createdBy) return json(request, env, { error: "작성자만 시리즈를 변경할 수 있습니다." }, 403);
+  const series = await env.tagspark_snsd.prepare("SELECT id FROM archive_series WHERE id = ?").bind(seriesId).first();
+  if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
+  await env.tagspark_snsd.prepare("UPDATE works SET series_id = ?, series_order = ? WHERE id = ?")
+    .bind(seriesId, seriesOrder, workId).run();
+  return json(request, env, { success: true });
+}
+
 async function recalculateChapterCounts(request: Request, env: Env, url: URL) {
   const expectedToken = env.SNSD_MAINTENANCE_TOKEN?.trim();
   const authorization = request.headers.get("Authorization") ?? "";
@@ -534,6 +553,11 @@ export default {
       const workId = parseId(parts[2]);
       if (!workId) return json(request, env, { error: "잘못된 작품 ID입니다." }, 400);
       if (parts.length === 3 && request.method === "GET") return getWork(request, env, workId);
+      if (parts.length === 5 && parts[3] === "series" && request.method === "POST") {
+        const seriesId = parseId(parts[4] ?? "");
+        if (!seriesId) return json(request, env, { error: "잘못된 시리즈 ID입니다." }, 400);
+        return assignWorkToSeries(request, env, workId, seriesId);
+      }
       if (parts.length === 3 && request.method === "PUT") return updateWork(request, env, workId);
       if (parts.length === 3 && request.method === "DELETE") return deleteWork(request, env, workId);
       if (parts[3] === "content" && request.method === "GET") return getContent(request, env, workId);

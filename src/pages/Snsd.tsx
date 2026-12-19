@@ -1074,7 +1074,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   <div className={styles.pairingTags} aria-label={`커플링: ${work.pairing}`}>
                     {isArchive && work.group_name && <button className={styles.pairingTag} type="button" onClick={() => searchPairing(work.group_name!)}>#{work.group_name}</button>}
                     {pairingTags(work.pairing).map((tag, index) => <button className={styles.pairingTag} type="button" onClick={() => searchPairing(tag)} key={`${tag}-${index}`}>#{tag}</button>)}
-                    {isArchive && work.series_title && <span className={styles.pairingTag}>#{work.series_title}{work.series_order ? ` · ${work.series_order}화` : ""}</span>}
+                    {isArchive && work.series_title && work.series_title !== work.title && <span className={styles.pairingTag}>#{work.series_title}{work.series_order ? ` · ${work.series_order}화` : ""}</span>}
                   </div>
                   {progress && progressPercent > 0 && (
                     <div className={styles.readProgress} aria-label={`읽기 진행률 ${progressPercent}%`}>

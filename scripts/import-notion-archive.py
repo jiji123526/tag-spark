@@ -85,6 +85,14 @@ def create_work(api, work, created_by, dry_run=False):
         raise RuntimeError(f'{work["title"]} -> {error.code}: {message}') from error
 
 
+def assign_work_to_series(api, work_id, series_id, series_order, created_by):
+    return request_json(
+        f"{api}/api/works/{work_id}/series/{series_id}",
+        "POST",
+        {"seriesOrder": series_order, "createdBy": created_by},
+    )
+
+
 def markdown_body(text):
     lines = text.replace("\r\n", "\n").split("\n")
     if lines and lines[0].startswith("# "):
@@ -223,6 +231,34 @@ def main():
         for failure in failures[:20]:
             print(f"  {failure}", file=sys.stderr)
         raise SystemExit(1)
+
+    # Duplicate titles are chapters/parts of one Archive series. Reconcile these
+    # after creation so rerunning the importer also repairs existing imports.
+    refreshed_works = request_json(f"{args.api}/api/works?collection=archive&sort=new")
+    title_groups = {}
+    for item in refreshed_works:
+        title_groups.setdefault(item.get("title", "").strip(), []).append(item)
+    grouped_count = 0
+    for title, items in title_groups.items():
+        if not title or len(items) < 2:
+            continue
+        series_id = existing_series.get(title)
+        if not series_id:
+            result = request_json(
+                f"{args.api}/api/series",
+                "POST",
+                {"title": title, "createdBy": created_by},
+            )
+            series_id = result["id"]
+            existing_series[title] = series_id
+        ordered = sorted(items, key=lambda item: (item.get("created_at", ""), item.get("id", 0)))
+        for order, item in enumerate(ordered, 1):
+            if item.get("series_id") == series_id and item.get("series_order") == order:
+                continue
+            assign_work_to_series(args.api, item["id"], series_id, order, created_by)
+        grouped_count += len(ordered)
+    if grouped_count:
+        print(f"grouped {grouped_count} duplicate-title works into series")
     print("import complete")
 
 
