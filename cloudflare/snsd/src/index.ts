@@ -243,6 +243,39 @@ function getPostypeSeriesTitle(html: string) {
   return metaTitle.replace(/\s*[|·-]\s*포스타입.*$/i, "").trim();
 }
 
+function getPostypeSeriesAuthor(html: string) {
+  const mainOpening = html.match(/<main\b(?=[^>]*\bid=["']main["'])[^>]*>/i);
+  const mainHtml = mainOpening?.index === undefined
+    ? html
+    : extractBalancedElement(html, "main", mainOpening.index);
+  const heading = mainHtml.match(/<h1\b[^>]*>[\s\S]*?<\/h1>/i);
+  if (!heading || heading.index === undefined) return "";
+  const afterHeading = mainHtml.slice(heading.index + heading[0].length);
+  const authorRow = afterHeading.match(/\s*(<div\b[^>]*>)/i)?.[1];
+  if (!authorRow) return "";
+  const rowOpeningIndex = afterHeading.indexOf(authorRow);
+  const rowHtml = extractBalancedElement(afterHeading, "div", rowOpeningIndex);
+  const name = rowHtml.match(/<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[1];
+  return name ? decodeHtml(name.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
+}
+
+function extractPostypeChannelTags(html: string, username: string) {
+  const escapedUsername = username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const queryKey = new RegExp(`queryKey.{0,16}CHANNEL.{0,16}NAME.{0,16}${escapedUsername}.{0,16}INFO`, "i").exec(html);
+  if (!queryKey || queryKey.index === undefined) return [] as string[];
+  const tagsIndex = html.lastIndexOf("tags", queryKey.index);
+  const arrayStart = html.indexOf("[", tagsIndex);
+  if (tagsIndex < 0 || arrayStart < 0 || arrayStart - tagsIndex > 16) return [] as string[];
+  const arrayEnd = html.indexOf("]", arrayStart);
+  if (arrayEnd < 0) return [] as string[];
+  try {
+    const tags = JSON.parse(html.slice(arrayStart, arrayEnd + 1).replace(/\\+"/g, '"')) as unknown;
+    return Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function isPostypeJavaScriptShell(html: string) {
   const title = getPostypeMeta(html, "og:title")
     || html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]
@@ -318,8 +351,10 @@ async function fetchRenderedPostypePage(url: string | URL, env: Env) {
     if (response && response.status() >= 400) {
       throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status()}) 잠시 후 다시 시도해주세요.`);
     }
-    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
-    await page.locator("#post-content, [data-sentry-component='SeriesPostList']").first().waitFor({ state: "attached", timeout: 8_000 }).catch(() => {});
+    const targetSelector = new URL(url).pathname.includes("/series/")
+      ? "[data-sentry-component='SeriesPostList']"
+      : "#post-content";
+    await page.locator(targetSelector).first().waitFor({ state: "attached", timeout: 8_000 }).catch(() => {});
 
     const html = await page.content();
     const finalUrl = page.url();
@@ -450,20 +485,12 @@ async function previewPostype(request: Request, env: Env) {
     const seriesTitle = getPostypeSeriesTitle(html);
     if (!seriesTitle) return json(request, env, { error: "시리즈 이름을 읽지 못했어요. 시리즈 페이지를 확인해주세요." }, 422);
 
-    let firstPostHtml = "";
-    try {
-      ({ html: firstPostHtml } = await fetchRenderedPostypePage(posts[0].url, env));
-    } catch (error) {
-      return json(request, env, { error: error instanceof Error ? error.message : "첫 회차 정보를 읽지 못했습니다." }, 502);
-    }
-    if (isPostypeJavaScriptShell(firstPostHtml)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
-
-    const tags = extractPostypeTags(firstPostHtml);
+    const tags = [...new Set([...extractPostypeTags(html), ...extractPostypeChannelTags(html, username)])];
     const inferred = inferArchiveFields(tags);
     return json(request, env, {
       kind: "series",
       title: seriesTitle,
-      author: getPostypeAuthor(firstPostHtml) || getPostypeMeta(firstPostHtml, "article:author") || username,
+      author: getPostypeSeriesAuthor(html) || getPostypeAuthor(html) || username,
       tags,
       ...inferred,
       posts,

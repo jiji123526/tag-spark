@@ -1,5 +1,6 @@
 {
   "rewrites": [
+    { "source": "/archive/view/:id", "destination": "/api/snsd-share?id=:id&collection=archive" },
     { "source": "/snsd/view/:id", "destination": "/api/snsd-share?id=:id" },
     { "source": "/snsd/share/:id", "destination": "/api/snsd-share?id=:id" },
     { "source": "/api/(.*)", "destination": "/api/$1" },

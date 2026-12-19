@@ -174,11 +174,12 @@ function mergeNameReplacementRules(...ruleSets: NameReplacementRule[][]) {
 
 export default function SnsdViewer() {
   const { id } = useParams();
+  const isArchiveRoute = window.location.pathname.startsWith("/archive/");
   const requestedFromArchive = new URLSearchParams(window.location.search).get("from") === "archive";
   const paragraphRefs = useRef<Array<HTMLElement | null>>([]);
   const lastScrollY = useRef(window.scrollY);
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
-  const isArchiveViewer = requestedFromArchive || work?.collection === "archive";
+  const isArchiveViewer = isArchiveRoute || requestedFromArchive || work?.collection === "archive";
   const usesMarkdown = isArchiveViewer || work?.collection === "archive";
   const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
   const [seriesWorksLoaded, setSeriesWorksLoaded] = useState(false);
@@ -402,11 +403,13 @@ export default function SnsdViewer() {
   }, [chapterEditMode]);
 
   useEffect(() => {
-    if (!id || !window.location.pathname.startsWith("/snsd/read/")) return;
+    if (!id || !window.location.pathname.endsWith(`/read/${id}`)) return;
     const params = new URLSearchParams(window.location.search);
     params.set("v", "2");
-    window.history.replaceState(window.history.state, "", `/snsd/view/${id}?${params.toString()}`);
-  }, [id]);
+    if (isArchiveViewer) params.delete("from");
+    const viewerPath = isArchiveViewer ? "/archive/view" : "/snsd/view";
+    window.history.replaceState(window.history.state, "", `${viewerPath}/${id}?${params.toString()}`);
+  }, [id, isArchiveViewer]);
 
   useEffect(() => {
     document.title = isArchiveViewer ? "작품 읽기 · Archive" : "작품 읽기 · SNSDFF";
@@ -474,7 +477,7 @@ export default function SnsdViewer() {
     const currentIndex = seriesWorks.findIndex(candidate => candidate.id === work.id);
     const nextWork = seriesWorks[currentIndex + offset];
     if (!nextWork) return;
-    window.location.href = `/snsd/read/${nextWork.id}?from=archive`;
+    window.location.href = `/archive/read/${nextWork.id}?from=archive`;
   };
 
   useEffect(() => {
@@ -847,7 +850,7 @@ export default function SnsdViewer() {
   const openArchiveSeriesEntry = (entry: SnsdWork) => {
     setChaptersOpen(false);
     if (entry.id === work?.id) return;
-    window.location.href = `/snsd/read/${entry.id}?from=archive`;
+    window.location.href = `/archive/read/${entry.id}?from=archive`;
   };
 
   const displayedChapters = useMemo(() => {
@@ -975,8 +978,8 @@ export default function SnsdViewer() {
 
   const returnToList = () => {
     const from = new URLSearchParams(window.location.search).get("from");
-    const listPath = from === "archive" ? "/archive" : "/snsd";
-    if (from === "list" || from === "archive") {
+    const listPath = isArchiveViewer || from === "archive" ? "/archive" : "/snsd";
+    if (from === "list" || from === "archive" || isArchiveRoute) {
       window.close();
       window.setTimeout(() => {
         if (!window.closed) window.location.replace(listPath);

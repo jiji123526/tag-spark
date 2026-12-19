@@ -38,7 +38,9 @@ const AppRoutes = () => {
 
   useEffect(() => {
     const normalizedPath = pathname.replace(/\/+$/, "").toLowerCase() || "/";
-    document.title = normalizedPath.startsWith("/snsd/view/") || normalizedPath.startsWith("/snsd/read/")
+    document.title = normalizedPath.startsWith("/archive/view/") || normalizedPath.startsWith("/archive/read/")
+      ? "작품 읽기 · Archive"
+      : normalizedPath.startsWith("/snsd/view/") || normalizedPath.startsWith("/snsd/read/")
       ? "작품 읽기 · SNSDFF"
       : PAGE_TITLES[normalizedPath] ?? "404";
   }, [pathname]);
@@ -59,6 +61,8 @@ const AppRoutes = () => {
       <Route path="/archive" element={<Archive />} />
       <Route path="/snsd/view/:id" element={<SnsdViewer />} />
       <Route path="/snsd/read/:id" element={<SnsdViewer />} />
+      <Route path="/archive/view/:id" element={<SnsdViewer />} />
+      <Route path="/archive/read/:id" element={<SnsdViewer />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

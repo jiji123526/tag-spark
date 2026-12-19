@@ -15,8 +15,10 @@ export default async function handler(req, res) {
   if (!Number.isInteger(id) || id <= 0) return res.status(400).send("Invalid work id");
 
   const origin = `https://${req.headers.host || "kwkrecom.vercel.app"}`;
-  const shareUrl = `${origin}/snsd/view/${id}`;
-  const readerUrl = `${origin}/snsd/read/${id}${req.query?.from === "list" ? "?from=list" : ""}`;
+  const from = req.query?.from === "archive" ? "archive" : req.query?.from === "list" ? "list" : "";
+  const isArchive = from === "archive" || req.query?.collection === "archive";
+  const shareUrl = `${origin}${isArchive ? "/archive/view" : "/snsd/view"}/${id}${!isArchive && from ? `?from=${from}` : ""}`;
+  const readerUrl = `${origin}${isArchive ? "/archive/read" : "/snsd/read"}/${id}${!isArchive && from ? `?from=${from}` : ""}`;
   let work;
 
   try {

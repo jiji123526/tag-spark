@@ -1028,14 +1028,16 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   };
 
   const shareWork = async (work: SnsdWork) => {
-    const url = `${window.location.origin}/snsd/view/${work.id}?v=2${isArchive ? "&from=archive" : ""}`;
+    const viewerPath = isArchive ? "/archive/view" : "/snsd/view";
+    const url = `${window.location.origin}${viewerPath}/${work.id}?v=2`;
     await navigator.clipboard.writeText(url);
     setToast("링크가 복사되었습니다!");
     window.setTimeout(() => setToast(""), 2200);
   };
 
   const openWork = (work: SnsdWork, restart = false) => {
-    const url = `/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}${restart ? "&restart=1" : ""}`;
+    const viewerPath = isArchive ? "/archive/read" : "/snsd/read";
+    const url = `${viewerPath}/${work.id}?from=${isArchive ? "archive" : "list"}${restart ? "&restart=1" : ""}`;
     const viewerWindow = window.open("", "_blank");
 
     if (!viewerWindow) {
@@ -1441,7 +1443,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 </div>
                 <div className={styles.postContent}>
                   <div className={styles.workTitleRow}>
-                    <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
+                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
                     {isArchive && work.series_id && work.series_work_count ? <span className={styles.seriesCount}>총 {work.series_work_count}화</span> : null}
                   </div>
                   {work.reason && (
