@@ -60,6 +60,199 @@ function parseId(value: string) {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+function decodeHtml(value: string) {
+  return value
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([\da-f]+);/gi, (_match, code: string) => String.fromCodePoint(parseInt(code, 16)));
+}
+
+function postypeHtmlToMarkdown(html: string) {
+  const serializedContent = html.match(/"(?:body|content|postContent|contentBody)"\s*:\s*("(?:\\.|[^"\\])*")/i)?.[1];
+  let embedded = "";
+  if (serializedContent) {
+    try { embedded = JSON.parse(serializedContent) as string; } catch { /* fall back to markup selectors */ }
+  }
+  const article = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1]
+    ?? html.match(/<(?:div|section)\b[^>]*class=["'][^"']*(?:post-content|post__content|post-body|article-body|content-body)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section)>/i)?.[1]
+    ?? (embedded.match(/<\/?(?:p|br|strong|b|em|i|div)\b/i) ? embedded : "")
+    ?? "";
+  if (!article) return "";
+  return decodeHtml(article
+    .replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "")
+    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
+    .replace(/<(strong|b)\b[^>]*>/gi, "**").replace(/<\/(strong|b)>/gi, "**")
+    .replace(/<(em|i)\b[^>]*>/gi, "*").replace(/<\/(em|i)>/gi, "*")
+    .replace(/<h1\b[^>]*>/gi, "\n\n# ").replace(/<h2\b[^>]*>/gi, "\n\n## ").replace(/<h3\b[^>]*>/gi, "\n\n### ")
+    .replace(/<\/(?:h[1-3])>/gi, "\n\n")
+    .replace(/<blockquote\b[^>]*>/gi, "\n\n> ").replace(/<\/blockquote>/gi, "\n\n")
+    .replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/li>/gi, "\n")
+    .replace(/<br\s*\/?\s*>/gi, "\n")
+    .replace(/<\/?(?:p|div|section|article|h[4-6]|ul|ol)\b[^>]*>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n[\t ]+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim());
+}
+
+function getPostypeMeta(html: string, key: string) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = html.match(new RegExp(`<meta\\b(?=[^>]*(?:property|name)=["']${escaped}["'])[^>]*content=["']([^"']*)["'][^>]*>`, "i"))
+    ?? html.match(new RegExp(`<meta\\b[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${escaped}["'][^>]*>`, "i"));
+  return match ? decodeHtml(match[1]) : "";
+}
+
+async function previewPostype(request: Request, env: Env) {
+  const body = await request.json<{ url?: string }>();
+  let source: URL;
+  try {
+    source = new URL(body.url ?? "");
+    if (source.protocol !== "https:" || !/(^|\.)postype\.com$/i.test(source.hostname) || !/^\/@[^/]+\/(?:post|series)\/\d+/.test(source.pathname)) throw new Error("invalid");
+  } catch {
+    return json(request, env, { error: "포스타입 작품 또는 시리즈 링크를 입력해주세요." }, 400);
+  }
+
+  const response = await fetch(source, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
+  if (!response.ok) return json(request, env, { error: `원문 페이지를 불러오지 못했습니다. (${response.status})` }, 400);
+  const html = await response.text();
+  const finalUrl = response.url || source.toString();
+  if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
+  const isSeries = source.pathname.includes("/series/");
+  if (isSeries) {
+    const found = new Map<string, string>();
+    const links = html.matchAll(/<a\b[^>]*href=["']([^"']*\/\@[^"']*\/post\/\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi);
+    for (const item of links) {
+      const href = new URL(decodeHtml(item[1]), finalUrl);
+      const label = decodeHtml(item[2].replace(/<[^>]+>/g, "")).trim();
+      found.set(href.toString().split("#")[0], label || `회차 ${found.size + 1}`);
+    }
+    return json(request, env, {
+      kind: "series",
+      title: getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "") || "",
+      author: getPostypeMeta(html, "article:author"),
+      posts: [...found].map(([url, title]) => ({ url, title })),
+    });
+  }
+
+  const content = postypeHtmlToMarkdown(html);
+  if (!content) return json(request, env, { error: "본문을 자동으로 읽지 못했습니다. 공개 페이지인지 확인하거나 직접 입력을 선택해주세요." }, 422);
+  const title = getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "")
+    || html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1].replace(/<[^>]+>/g, "").trim() || "";
+  const author = getPostypeMeta(html, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "";
+  return json(request, env, { kind: "post", title: decodeHtml(title), author, content, sourceUrl: finalUrl });
+}
+
+async function importPostypeSeries(request: Request, env: Env) {
+  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string }>();
+  const title = body.title?.trim().slice(0, 120) ?? "";
+  const author = body.author?.trim().slice(0, 80) ?? "";
+  const groupName = body.groupName?.trim().slice(0, 80) ?? "";
+  const pairing = body.pairing?.trim().slice(0, 80) ?? "";
+  const reason = body.reason?.trim().slice(0, 1000) ?? "";
+  const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
+  let source: URL;
+  try {
+    source = new URL(body.url ?? "");
+    if (source.protocol !== "https:" || !/(^|\.)postype\.com$/i.test(source.hostname) || !/^\/@[^/]+\/series\/(\d+)/.test(source.pathname)) throw new Error("invalid");
+  } catch {
+    return json(request, env, { error: "포스타입 시리즈 링크를 입력해주세요." }, 400);
+  }
+  if (!title || !groupName || !pairing || !createdBy) return json(request, env, { error: "시리즈명, 그룹명, 씨피를 입력해주세요." }, 400);
+
+  const seriesResponse = await fetch(source, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
+  if (!seriesResponse.ok) return json(request, env, { error: `시리즈 페이지를 불러오지 못했습니다. (${seriesResponse.status})` }, 400);
+  const seriesHtml = await seriesResponse.text();
+  const seriesPageUrl = seriesResponse.url || source.toString();
+  if (!/(^|\.)postype\.com$/i.test(new URL(seriesPageUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
+  const seriesId = source.pathname.match(/\/series\/(\d+)/)?.[1];
+  if (!seriesId) return json(request, env, { error: "시리즈 ID를 확인하지 못했습니다." }, 400);
+
+  const posts = new Map<string, string>();
+  try {
+    for (let page = 0; page < 5; page += 1) {
+      const apiUrl = new URL(`/api/v1/series/${seriesId}/posts`, "https://api.postype.com");
+      apiUrl.searchParams.append("sort", "publishedAt,asc");
+      apiUrl.searchParams.append("sort", "createdAt,asc");
+      apiUrl.searchParams.set("page", String(page));
+      apiUrl.searchParams.set("size", "100");
+      const response = await fetch(apiUrl, { headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json", "postype-lang": "ko" } });
+      if (!response.ok) break;
+      const data = await response.json() as { content?: Array<Record<string, unknown>> };
+      const entries = data.content ?? [];
+      for (const entry of entries) {
+        const feed = (entry.feedItem && typeof entry.feedItem === "object" ? entry.feedItem : entry) as Record<string, unknown>;
+        const post = (feed.post && typeof feed.post === "object" ? feed.post : {}) as Record<string, unknown>;
+        const id = String(feed.postId ?? post.id ?? feed.id ?? entry.postId ?? entry.id ?? "");
+        const candidateUrl = String(feed.url ?? feed.postUrl ?? post.url ?? "");
+        const postUrl = candidateUrl.startsWith("https://")
+          ? candidateUrl
+          : id ? `https://www.postype.com/@${source.pathname.split("/")[1].slice(1)}/post/${id}` : "";
+        if (postUrl && /(^|\.)postype\.com$/i.test(new URL(postUrl).hostname)) {
+          posts.set(postUrl.split("#")[0], String(feed.title ?? post.title ?? entry.title ?? ""));
+        }
+      }
+      if (entries.length < 100) break;
+    }
+  } catch {
+    // Use links rendered into the series page if the public feed API is unavailable.
+  }
+  const pageLinks = seriesHtml.matchAll(/<a\b[^>]*href=["']([^"']*\/\@[^"']*\/post\/\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi);
+  for (const item of pageLinks) {
+    const href = new URL(decodeHtml(item[1]), seriesPageUrl);
+    if (/(^|\.)postype\.com$/i.test(href.hostname)) posts.set(href.toString().split("#")[0], decodeHtml(item[2].replace(/<[^>]+>/g, "")).trim());
+  }
+  if (!posts.size) return json(request, env, { error: "시리즈 회차 목록을 불러오지 못했습니다." }, 422);
+  if (posts.size > 100) return json(request, env, { error: `회차가 ${posts.size}개라 한 번에 가져올 수 없습니다. 현재는 100화까지 지원합니다.` }, 413);
+
+  const entries = [...posts].map(([url, postTitle], index) => ({ url, title: postTitle || `회차 ${index + 1}`, index }));
+  const imported: Array<{ url: string; title: string; content: string }> = [];
+  for (let start = 0; start < entries.length; start += 5) {
+    const batch = await Promise.all(entries.slice(start, start + 5).map(async entry => {
+      const response = await fetch(entry.url, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
+      if (!response.ok) throw new Error(`${entry.title} 페이지를 읽지 못했습니다. (${response.status})`);
+      const html = await response.text();
+      const finalUrl = response.url || entry.url;
+      if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) throw new Error("포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다.");
+      const content = postypeHtmlToMarkdown(html);
+      if (!content) throw new Error(`${entry.title} 본문을 읽지 못했습니다. 공개 회차인지 확인해주세요.`);
+      const pageTitle = getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "") || entry.title;
+      const bytes = new TextEncoder().encode(content);
+      if (bytes.byteLength > MAX_FILE_SIZE) throw new Error(`${pageTitle} 본문이 5MB를 초과합니다.`);
+      return { url: finalUrl, title: decodeHtml(pageTitle).slice(0, 120), content };
+    }));
+    imported.push(...batch);
+  }
+
+  const resolvedAuthor = author || getPostypeMeta(seriesHtml, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "익명";
+  const seriesResult = await env.tagspark_snsd.prepare("INSERT INTO archive_series (title, description, created_by) VALUES (?, ?, ?)")
+    .bind(title, "", createdBy).run();
+  const newSeriesId = Number(seriesResult.meta.last_row_id);
+  const objectKeys: string[] = [];
+  try {
+    for (const [index, post] of imported.entries()) {
+      const bytes = new TextEncoder().encode(post.content);
+      const objectKey = `works/${crypto.randomUUID()}.txt`;
+      objectKeys.push(objectKey);
+      await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${post.title}.txt`, sourceEncoding: "utf-8" } });
+      await env.tagspark_snsd.prepare(`
+        INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, ?, ?)
+      `).bind(post.title, resolvedAuthor, pairing, reason, objectKey, `${post.title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(post.content) || null, createdBy, groupName, newSeriesId, index + 1, post.url).run();
+    }
+  } catch (error) {
+    await env.tagspark_snsd.prepare("DELETE FROM works WHERE series_id = ?").bind(newSeriesId).run();
+    await env.tagspark_snsd.prepare("DELETE FROM archive_series WHERE id = ?").bind(newSeriesId).run();
+    await Promise.all(objectKeys.map(key => env.FILES.delete(key)));
+    return json(request, env, { error: error instanceof Error ? error.message : "시리즈를 저장하지 못했습니다." }, 500);
+  }
+  return json(request, env, { seriesId: newSeriesId, title, importedCount: imported.length, author: resolvedAuthor }, 201);
+}
+
 function downloadFilename(work: { title: string; author: string; pairing: string }) {
   const safePart = (value: string, maxLength: number) => value
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
@@ -560,6 +753,8 @@ export default {
 
     try {
       if (parts[0] !== "api") return json(request, env, { error: "Not found" }, 404);
+      if (parts[1] === "postype" && parts[2] === "preview" && request.method === "POST") return previewPostype(request, env);
+      if (parts[1] === "postype" && parts[2] === "import-series" && request.method === "POST") return importPostypeSeries(request, env);
       if (parts[1] === "series") {
         if (request.method === "GET") return listArchiveSeries(request, env);
         if (request.method === "POST") return createArchiveSeries(request, env);

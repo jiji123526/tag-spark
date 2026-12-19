@@ -194,6 +194,28 @@
 }
 
 .form input:focus, .form textarea:focus, .commentForm textarea:focus { box-shadow: inset 0 0 0 1px var(--snsd-primary); }
+.archiveInputMode { display: flex; gap: 8px; }
+.archiveInputMode button { flex: 1; padding: 9px 10px; border: 1px solid var(--snsd-border); border-radius: 8px; background: transparent; color: var(--snsd-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.archiveInputMode button.archiveInputModeSelected { border-color: var(--snsd-primary); background: color-mix(in srgb, var(--snsd-primary) 10%, transparent); color: var(--snsd-primary); font-weight: 600; }
+.sourceImport { display: flex; flex-direction: column; gap: 7px; }
+.sourceImportRow { display: flex; gap: 8px; }
+.sourceImportRow input { min-width: 0; flex: 1; }
+.sourceImportRow button { flex: 0 0 auto; padding: 0 14px; border: 0; border-radius: 8px; background: var(--snsd-primary); color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.sourceImportRow button:disabled { opacity: .5; cursor: default; }
+.sourceImport > p, .editorHint { margin: 0; color: var(--snsd-muted); font-size: 12px; }
+.sourcePostList { display: flex; flex-direction: column; max-height: 180px; overflow-y: auto; border: 1px solid var(--snsd-border); border-radius: 8px; }
+.sourcePostList strong { padding: 8px 10px; color: var(--snsd-muted); font-size: 12px; }
+.sourcePostList button { padding: 8px 10px; border: 0; border-top: 1px solid var(--snsd-border); background: transparent; color: var(--snsd-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.sourcePostList button:hover { background: var(--snsd-field); }
+.markdownEditor { overflow: hidden; border: 1px solid var(--snsd-border); border-radius: 8px; background: var(--snsd-field); }
+.markdownToolbar { display: flex; min-height: 40px; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--snsd-border); }
+.markdownToolbar button { width: 30px; height: 28px; border: 1px solid var(--snsd-border); border-radius: 5px; background: var(--snsd-surface); color: var(--snsd-text); cursor: pointer; }
+.markdownToolbar span { margin-left: 4px; color: var(--snsd-muted); font-size: 11px; }
+.markdownEditorInput { min-height: 240px; padding: 12px 13px; outline: none; color: var(--snsd-text); font: inherit; font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.markdownEditorInput:empty::before { color: var(--snsd-muted); content: "본문을 입력하거나 서식이 있는 글을 붙여넣으세요 *"; pointer-events: none; }
+.markdownEditorInput p { margin: 0 0 1em; }
+.markdownEditorInput p:last-child { margin-bottom: 0; }
+.markdownEditorInput:focus { box-shadow: inset 0 0 0 1px var(--snsd-primary); }
 .seriesPicker { display: flex; flex-direction: column; gap: 6px; }
 .seriesSearchRow { position: relative; display: flex; align-items: center; }
 .seriesSearchRow input { padding-right: 40px; }

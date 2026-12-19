@@ -81,6 +81,14 @@ function readNameReplacementRules(workId?: string) {
   }
 }
 
+function mergeNameReplacementRules(...ruleSets: NameReplacementRule[][]) {
+  const merged = new Map<string, NameReplacementRule>();
+  ruleSets.forEach(rules => rules.forEach(rule => {
+    if (!merged.has(rule.sourceFull)) merged.set(rule.sourceFull, rule);
+  }));
+  return [...merged.values()];
+}
+
 export default function SnsdViewer() {
   const { id } = useParams();
   const isArchiveViewer = new URLSearchParams(window.location.search).get("from") === "archive";
@@ -89,6 +97,7 @@ export default function SnsdViewer() {
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
   const usesMarkdown = isArchiveViewer || work?.collection === "archive";
   const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
+  const [seriesWorksLoaded, setSeriesWorksLoaded] = useState(false);
   const [content, setContent] = useState("");
   const [fontSize, setFontSize] = useState(() => Number(window.localStorage.getItem("snsd-reader-font-size")) || 17);
   const [error, setError] = useState("");
@@ -148,7 +157,31 @@ export default function SnsdViewer() {
     });
   }, [normalizedParagraphs, submittedSearchQuery]);
 
-  useEffect(() => setNameRules(readNameReplacementRules(id)), [id]);
+  const nameRuleStorageKey = work?.collection === "archive" && work.series_id
+    ? `${NAME_REPLACEMENT_KEY_PREFIX}series-${work.series_id}`
+    : `${NAME_REPLACEMENT_KEY_PREFIX}${id ?? ""}`;
+
+  useEffect(() => {
+    if (!id) return;
+    const isArchiveSeries = work?.collection === "archive" && Boolean(work.series_id);
+    if (!isArchiveSeries) {
+      setNameRules(readNameReplacementRules(id));
+      return;
+    }
+    if (!seriesWorksLoaded) return;
+
+    const sharedRules = readNameReplacementRules(`series-${work.series_id}`);
+    const chapterIds = [...new Set([id, ...seriesWorks.map(seriesWork => String(seriesWork.id))])];
+    const chapterRules = chapterIds.map(chapterId => readNameReplacementRules(chapterId));
+    const nextRules = mergeNameReplacementRules(sharedRules, ...chapterRules);
+    setNameRules(nextRules);
+    try {
+      window.localStorage.setItem(`${NAME_REPLACEMENT_KEY_PREFIX}series-${work.series_id}`, JSON.stringify(nextRules));
+      chapterIds.forEach(chapterId => window.localStorage.removeItem(`${NAME_REPLACEMENT_KEY_PREFIX}${chapterId}`));
+    } catch {
+      // Keep the current chapter usable if browser storage is unavailable.
+    }
+  }, [id, work?.collection, work?.series_id, seriesWorks, seriesWorksLoaded]);
 
   useEffect(() => {
     nameRewriteWorkerRef.current?.terminate();
@@ -205,6 +238,14 @@ export default function SnsdViewer() {
     window.addEventListener("storage", syncUpdatedWork);
     return () => window.removeEventListener("storage", syncUpdatedWork);
   }, [id]);
+
+  useEffect(() => {
+    const syncSeriesNameRules = (event: StorageEvent) => {
+      if (event.key === nameRuleStorageKey) setNameRules(readNameReplacementRules(nameRuleStorageKey.slice(NAME_REPLACEMENT_KEY_PREFIX.length)));
+    };
+    window.addEventListener("storage", syncSeriesNameRules);
+    return () => window.removeEventListener("storage", syncSeriesNameRules);
+  }, [nameRuleStorageKey]);
 
   useEffect(() => {
     if (!id || isArchiveViewer) {
@@ -284,6 +325,8 @@ export default function SnsdViewer() {
     if (!id) return;
     const controller = new AbortController();
     const loadViewer = async () => {
+      setSeriesWorks([]);
+      setSeriesWorksLoaded(false);
       const cachedWork = getCachedSnsdViewerWork(id);
       const [workResponse, contentResponse] = await Promise.all([
         cachedWork ? Promise.resolve(null) : fetch(snsdApiUrl(`/api/works/${id}`), { signal: controller.signal }),
@@ -317,8 +360,10 @@ export default function SnsdViewer() {
             .filter(candidate => candidate.series_id === loadedWork?.series_id)
             .sort((a, b) => (a.series_order ?? 0) - (b.series_order ?? 0)));
         }
+        setSeriesWorksLoaded(true);
       } else {
         setSeriesWorks([]);
+        setSeriesWorksLoaded(true);
       }
       cacheSnsdViewerWork(loadedWork);
       setContent(loadedContent);
@@ -553,7 +598,7 @@ export default function SnsdViewer() {
     }
     const next = [...nameRules.filter(existing => existing.sourceFull !== editingNameRule && existing.sourceFull !== rule.sourceFull), rule];
     try {
-      window.localStorage.setItem(`${NAME_REPLACEMENT_KEY_PREFIX}${id}`, JSON.stringify(next));
+      window.localStorage.setItem(nameRuleStorageKey, JSON.stringify(next));
       setNameRules(next);
       setNameRenameOpen(false);
       setNameRenameEditing(false);
@@ -575,7 +620,7 @@ export default function SnsdViewer() {
     if (!id) return;
     const next = nameRules.filter(rule => rule.sourceFull !== sourceFull);
     try {
-      window.localStorage.setItem(`${NAME_REPLACEMENT_KEY_PREFIX}${id}`, JSON.stringify(next));
+      window.localStorage.setItem(nameRuleStorageKey, JSON.stringify(next));
       setNameRules(next);
       if (editingNameRule === sourceFull) {
         setNameRenameEditing(false);
@@ -591,7 +636,7 @@ export default function SnsdViewer() {
     if (!id || !editingNameRule) return;
     const next = nameRules.filter(rule => rule.sourceFull !== editingNameRule);
     try {
-      window.localStorage.setItem(`${NAME_REPLACEMENT_KEY_PREFIX}${id}`, JSON.stringify(next));
+      window.localStorage.setItem(nameRuleStorageKey, JSON.stringify(next));
       setNameRules(next);
       setNameRenameEditing(false);
       setEditingNameRule("");
@@ -1038,7 +1083,7 @@ export default function SnsdViewer() {
             <header className={styles.nameRenameHeader}>
               <div>
                 <h2 id="name-rename-title">이름 바꿔 읽기</h2>
-                <p>이 작품의 본문에만 적용돼요.</p>
+                <p>{work?.collection === "archive" && work.series_id ? "이 시리즈 모든 회차에 적용돼요." : "이 작품의 본문에만 적용돼요."}</p>
               </div>
               <button type="button" onClick={closeNameRename} aria-label="닫기">×</button>
             </header>
