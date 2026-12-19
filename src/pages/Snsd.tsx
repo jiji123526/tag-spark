@@ -27,6 +27,7 @@ const WORKS_CACHE_KEY_PREFIX = "snsd-works-cache-";
 const TEXT_ENCODINGS = ["utf-8", "utf-16le", "utf-16be", "euc-kr"] as const;
 
 type SelectedTextFile = { file: File; content: string; encodingIndex: number; failed: boolean };
+type SnsdCardWork = SnsdWork & { display_title?: string; series_work_count?: number };
 
 function decodeText(bytes: Uint8Array, encodingIndex: number) {
   return new TextDecoder(TEXT_ENCODINGS[encodingIndex], { fatal: true }).decode(bytes).replace(/^\uFEFF/, "").trim();
@@ -396,6 +397,24 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     return filteredWorks.filter(work => [work.title, work.author, work.pairing, work.group_name ?? "", work.series_title ?? ""]
       .some(value => value.toLocaleLowerCase("ko").includes(query)));
   }, [bookmarked, libraryView, offlineSaved, readHistory, readProgress, searchOpen, searchQuery, sort, works]);
+
+  const visibleCards = useMemo<SnsdCardWork[]>(() => {
+    if (!isArchive) return visibleWorks;
+    const grouped = new Map<string, SnsdCardWork>();
+    visibleWorks.forEach(work => {
+      const key = work.series_id ? `series-${work.series_id}` : `work-${work.id}`;
+      const existing = grouped.get(key);
+      if (!existing) {
+        grouped.set(key, { ...work, display_title: work.series_title || work.title, series_work_count: 1 });
+        return;
+      }
+      existing.series_work_count = (existing.series_work_count ?? 1) + 1;
+      if ((work.series_order ?? Number.MAX_SAFE_INTEGER) < (existing.series_order ?? Number.MAX_SAFE_INTEGER)) {
+        grouped.set(key, { ...work, display_title: work.series_title || work.title, series_work_count: existing.series_work_count });
+      }
+    });
+    return Array.from(grouped.values());
+  }, [isArchive, visibleWorks]);
 
   useEffect(() => {
     if (!isArchive || seriesChoice === "new" || !seriesQuery.trim()) {
@@ -1013,7 +1032,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         )}
 
         <section className={styles.list}>
-          {!loading && visibleWorks.length === 0 && (
+          {!loading && visibleCards.length === 0 && (
             <div className={styles.empty}>
               {searchOpen && searchQuery.trim()
                 ? "검색 결과가 없습니다."
@@ -1028,7 +1047,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   : isArchive ? <>아직 등록된 작품이 없습니다.<br />첫 작품을 추가해보세요.</> : <>🥺<br />추천이 없습니다... 하나 하고 가세요</>}
             </div>
           )}
-          {visibleWorks.slice(0, visibleWorkLimit).map(work => {
+          {visibleCards.slice(0, visibleWorkLimit).map(work => {
             const progress = readProgress[String(work.id)];
             const progressPercent = progress ? Math.round(progress.progress * 100) : 0;
             return (
@@ -1067,9 +1086,12 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   </div>
                 </div>
                 <div className={styles.postContent}>
-                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.title}</a>
+                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
                   {work.reason && (
                     <p className={styles.recommendation}>{work.reason}</p>
+                  )}
+                  {isArchive && (work.series_work_count ?? 0) > 1 && (
+                    <p className={styles.recommendation}>작품 {work.series_work_count}개 · 목차에서 선택</p>
                   )}
                   <div className={styles.pairingTags} aria-label={`커플링: ${work.pairing}`}>
                     {isArchive && work.group_name && <button className={styles.pairingTag} type="button" onClick={() => searchPairing(work.group_name!)}>#{work.group_name}</button>}
@@ -1128,9 +1150,9 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
             </article>
             );
           })}
-          {visibleWorks.length > visibleWorkLimit && (
+          {visibleCards.length > visibleWorkLimit && (
             <button className={styles.loadMoreButton} type="button" onClick={() => setVisibleWorkLimit(current => current + 40)}>
-              작품 더 보기 ({visibleWorks.length - visibleWorkLimit})
+              작품 더 보기 ({visibleCards.length - visibleWorkLimit})
             </button>
           )}
         </section>
