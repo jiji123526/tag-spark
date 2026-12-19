@@ -12,6 +12,7 @@ import {
   removeCachedSnsdViewerContent,
   SNSD_READ_HISTORY_KEY,
   SNSD_READ_PROGRESS_PREFIX,
+  SNSD_VIEWER_WORK_CACHE_PREFIX,
   snsdApiUrl,
   SnsdComment,
   SnsdWork,
@@ -1137,21 +1138,51 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
 
   const deleteWork = async (work: SnsdWork) => {
     setOpenMenu(null);
-    if (!window.confirm(`‘${work.title}’ 작품을 삭제할까요?\n삭제한 작품과 TXT 파일은 복구할 수 없습니다.`)) return;
-    const response = await fetch(snsdApiUrl(`/api/works/${work.id}`), {
+    const deletingSeries = isArchive && Boolean(work.series_id);
+    const seriesWorks = deletingSeries
+      ? works.filter(candidate => candidate.series_id === work.series_id)
+      : [work];
+    const workTitle = work.series_title || work.title;
+    const confirmation = deletingSeries
+      ? `‘${workTitle}’ 시리즈의 ${seriesWorks.length}개 회차를 모두 삭제할까요?\n삭제한 작품과 TXT 파일은 복구할 수 없습니다.`
+      : `‘${work.title}’ 작품을 삭제할까요?\n삭제한 작품과 TXT 파일은 복구할 수 없습니다.`;
+    if (!window.confirm(confirmation)) return;
+    const response = await fetch(snsdApiUrl(deletingSeries ? `/api/series/${work.series_id}` : `/api/works/${work.id}`), {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ createdBy: getSnsdUserId() }),
     });
     if (!response.ok) { setError(await readApiError(response)); return; }
-    setWorks(current => current.filter(candidate => candidate.id !== work.id));
-    setBookmarked(current => {
-      const next = new Set(current);
-      next.delete(work.id);
-      window.localStorage.setItem("snsd-bookmarked-ids", JSON.stringify([...next]));
-      return next;
-    });
-    setToast("삭제되었습니다.");
+    const deletedIds = new Set(seriesWorks.map(chapter => chapter.id));
+    const remainingWorks = works.filter(candidate => !deletedIds.has(candidate.id));
+    setWorks(remainingWorks);
+    hasWorksRef.current = true;
+    writeCachedWorks(remainingWorks, collection);
+
+    const nextBookmarked = new Set(bookmarked);
+    const nextVoted = new Set(voted);
+    const nextOfflineSaved = new Set(offlineSaved);
+    const nextReadHistory = getSnsdReadHistory();
+    for (const chapter of seriesWorks) {
+      nextBookmarked.delete(chapter.id);
+      nextVoted.delete(chapter.id);
+      nextOfflineSaved.delete(chapter.id);
+      delete nextReadHistory[String(chapter.id)];
+      window.localStorage.removeItem(`${SNSD_READ_PROGRESS_PREFIX}${chapter.id}`);
+      window.localStorage.removeItem(`${SNSD_VIEWER_WORK_CACHE_PREFIX}${chapter.id}`);
+      cancelPrefetchSnsdViewer(chapter.id);
+    }
+    window.localStorage.setItem("snsd-bookmarked-ids", JSON.stringify([...nextBookmarked]));
+    window.localStorage.setItem("snsd-voted-ids", JSON.stringify([...nextVoted]));
+    window.localStorage.setItem(SNSD_READ_HISTORY_KEY, JSON.stringify(nextReadHistory));
+    setBookmarked(nextBookmarked);
+    setVoted(nextVoted);
+    setOfflineSaved(nextOfflineSaved);
+    setReadHistory(nextReadHistory);
+    setReadProgress(current => Object.fromEntries(Object.entries(current).filter(([id]) => !deletedIds.has(Number(id)))));
+    await Promise.allSettled(seriesWorks.map(chapter => removeCachedSnsdViewerContent(chapter.id)));
+
+    setToast(deletingSeries ? `${seriesWorks.length}개 회차를 모두 삭제했습니다.` : "삭제되었습니다.");
     window.setTimeout(() => setToast(""), 2200);
   };
 
@@ -1397,7 +1428,13 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                           </button>
                         ) : <a href={downloadUrl(work.id)} download={downloadFilename(work)} onClick={() => setOpenMenu(null)}><DownloadIcon />파일 다운로드</a>}
                         {Boolean(work.is_owner) && <button type="button" onClick={() => beginEdit(work)}>수정</button>}
-                        {Boolean(work.is_owner) && <button className={styles.deleteMenuItem} type="button" onClick={() => void deleteWork(work)}>삭제</button>}
+                        {Boolean(work.is_owner) && <button
+                          className={styles.deleteMenuItem}
+                          type="button"
+                          disabled={isArchive && Boolean(work.series_id) && !cardSeriesWorks.every(chapter => Boolean(chapter.is_owner))}
+                          title={isArchive && work.series_id && !cardSeriesWorks.every(chapter => Boolean(chapter.is_owner)) ? "다른 작성자의 회차가 포함되어 있어 전체 삭제할 수 없습니다." : undefined}
+                          onClick={() => void deleteWork(work)}
+                        >{isArchive && work.series_id ? "시리즈 전체 삭제" : "삭제"}</button>}
                       </div>
                     )}
                   </div>

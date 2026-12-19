@@ -37,6 +37,8 @@
 .paragraph + .paragraph { margin-top: 1.95em; }
 .markdownParagraph { white-space: normal; }
 .markdownParagraph + .markdownParagraph { margin-top: 1.95em; }
+.htmlParagraph p { margin: 0 0 1.95em; }
+.htmlParagraph p:last-child { margin-bottom: 0; }
 .markdownParagraph > :first-child { margin-top: 0; }
 .markdownParagraph > :last-child { margin-bottom: 0; }
 .markdownParagraph h1, .markdownParagraph h2, .markdownParagraph h3, .markdownParagraph h4, .markdownParagraph h5, .markdownParagraph h6 { margin: 0 0 .65em; font-weight: 700; line-height: 1.4; letter-spacing: -.025em; }

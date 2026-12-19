@@ -73,6 +73,7 @@ function corsHeaders(request: Request, env: Env) {
     "Access-Control-Allow-Origin": allowed.includes(origin) ? origin : allowed[0] ?? "",
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Expose-Headers": "X-Content-Format",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
@@ -147,24 +148,21 @@ function extractPostypeBodyHtml(html: string) {
   return "";
 }
 
-function postypeHtmlToMarkdown(html: string) {
+function postypeHtmlToViewerHtml(html: string) {
   const article = extractPostypeBodyHtml(html);
   if (!article) return "";
-  return decodeHtml(article
+  return article
     .replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "")
-    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
-    .replace(/<(strong|b)\b[^>]*>/gi, "**").replace(/<\/(strong|b)>/gi, "**")
-    .replace(/<(em|i)\b[^>]*>/gi, "*").replace(/<\/(em|i)>/gi, "*")
-    .replace(/<span\b[^>]*style=["'][^"']*font-weight\s*:\s*(?:bold|[6-9]00)[^"']*["'][^>]*>/gi, "**")
-    .replace(/<span\b[^>]*style=["'][^"']*font-style\s*:\s*italic[^"']*["'][^>]*>/gi, "*")
-    .replace(/<span\b[^>]*>/gi, "").replace(/<\/span>/gi, "")
-    .replace(/<img\b[^>]*alt=["']([^"']*)["'][^>]*>/gi, "![Image: $1]")
-    .replace(/<h1\b[^>]*>/gi, "\n\n# ").replace(/<h2\b[^>]*>/gi, "\n\n## ").replace(/<h3\b[^>]*>/gi, "\n\n### ")
-    .replace(/<\/(?:h[1-3])>/gi, "\n\n")
-    .replace(/<blockquote\b[^>]*>/gi, "\n\n> ").replace(/<\/blockquote>/gi, "\n\n")
-    .replace(/<li\b[^>]*>/gi, "\n- ").replace(/<\/li>/gi, "\n")
+    .replace(/<section\b(?=[^>]*\bclass=["'][^"']*\bpay-support\b[^"']*["'])[^>]*>[\s\S]*?<\/section>/gi, "")
+    .replace(/<div\b(?=[^>]*\bid=["']paid_product_list["'])[^>]*>[\s\S]*?<\/div>/gi, "")
+    .replace(/<\/p\s*>\s*<p\b/gi, "</p>\n\n<p")
+    .trim();
+}
+
+function postypeHtmlToPlainText(html: string) {
+  return decodeHtml(html
     .replace(/<br\s*\/?\s*>/gi, "\n")
-    .replace(/<\/?(?:p|div|section|article|h[4-6]|ul|ol)\b[^>]*>/gi, "\n\n")
+    .replace(/<\/(?:p|div|section|article|h[1-6]|li|blockquote)\s*>/gi, "\n\n")
     .replace(/<[^>]+>/g, "")
     .replace(/\n[\t ]+/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -225,7 +223,11 @@ function getPostypeTitle(html: string) {
 }
 
 function getPostypeSeriesTitle(html: string) {
-  const heading = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+  const mainOpening = html.match(/<main\b(?=[^>]*\bid=["']main["'])[^>]*>/i);
+  const mainHtml = mainOpening?.index === undefined
+    ? html
+    : extractBalancedElement(html, "main", mainOpening.index);
+  const heading = mainHtml.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
   const headingText = heading
     ? decodeHtml(heading.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim()
     : "";
@@ -548,7 +550,7 @@ async function importPostypePost(request: Request, env: Env) {
   if (existingFinal) return json(request, env, { status: "exists", workId: existingFinal.id, title: existingFinal.title });
 
   if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
-  const content = postypeHtmlToMarkdown(html);
+  const content = postypeHtmlToViewerHtml(html);
   if (!content) return json(request, env, { error: "본문을 읽지 못했습니다. 공개 회차인지 확인해주세요." }, 422);
   const bytes = new TextEncoder().encode(content);
   if (bytes.byteLength > MAX_FILE_SIZE) return json(request, env, { error: "본문이 5MB를 초과합니다." }, 413);
@@ -571,7 +573,7 @@ async function importPostypePost(request: Request, env: Env) {
   }
 
   const objectKey = `works/${crypto.randomUUID()}.txt`;
-  await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${title}.txt`, sourceEncoding: "utf-8" } });
+  await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${title}.txt`, sourceEncoding: "utf-8", contentFormat: "html" } });
   try {
     if (!seriesId) {
       seriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
@@ -580,7 +582,7 @@ async function importPostypePost(request: Request, env: Env) {
     const result = await env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, ?, ?)
-    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(content) || null, createdBy, groupName, seriesId, seriesOrder, canonicalFinalUrl).run();
+    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(postypeHtmlToPlainText(content)) || null, createdBy, groupName, seriesId, seriesOrder, canonicalFinalUrl).run();
     return json(request, env, { status: "imported", workId: result.meta.last_row_id, title });
   } catch (error) {
     await env.FILES.delete(objectKey);
@@ -891,12 +893,18 @@ async function getContent(request: Request, env: Env, workId: number) {
   object.writeHttpMetadata(headers);
   headers.set("Content-Type", "text/plain; charset=utf-8");
   const download = new URL(request.url).searchParams.get("download") === "1";
+  const contentFormat = object.customMetadata?.contentFormat === "html" ? "html" : "markdown";
+  headers.set("X-Content-Format", contentFormat);
   const filename = downloadFilename(work);
   headers.set("Content-Disposition", download
     ? `attachment; filename="work-${workId}.txt"; filename*=UTF-8''${encodeURIComponent(filename)}`
     : "inline");
   headers.set("Cache-Control", "private, max-age=300");
   headers.set("ETag", object.httpEtag);
+  if (download && contentFormat === "html") {
+    headers.delete("Content-Length");
+    return new Response(postypeHtmlToPlainText(await object.text()), { headers });
+  }
   return new Response(object.body, { headers });
 }
 
@@ -1122,6 +1130,30 @@ async function deleteWork(request: Request, env: Env, workId: number) {
   return json(request, env, { success: true });
 }
 
+async function deleteArchiveSeries(request: Request, env: Env, seriesId: number) {
+  const body = await request.json<{ createdBy?: string }>();
+  const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
+  if (!createdBy) return json(request, env, { error: "사용자 식별자가 필요합니다." }, 400);
+
+  const series = await env.tagspark_snsd.prepare("SELECT id FROM archive_series WHERE id = ?")
+    .bind(seriesId).first<{ id: number }>();
+  if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
+
+  const result = await env.tagspark_snsd.prepare("SELECT id, object_key, created_by FROM works WHERE collection = 'archive' AND series_id = ?")
+    .bind(seriesId).all<{ id: number; object_key: string; created_by: string }>();
+  const works = result.results;
+  if (works.some(work => work.created_by !== createdBy)) {
+    return json(request, env, { error: "다른 작성자의 회차가 포함되어 있어 시리즈 전체를 삭제할 수 없습니다." }, 403);
+  }
+
+  await env.tagspark_snsd.batch([
+    env.tagspark_snsd.prepare("DELETE FROM works WHERE collection = 'archive' AND series_id = ?").bind(seriesId),
+    env.tagspark_snsd.prepare("DELETE FROM archive_series WHERE id = ?").bind(seriesId),
+  ]);
+  await Promise.allSettled(works.map(work => env.FILES.delete(work.object_key)));
+  return json(request, env, { success: true, deletedCount: works.length });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(request, env) });
@@ -1136,6 +1168,8 @@ export default {
       if (parts[1] === "series") {
         if (request.method === "GET") return listArchiveSeries(request, env);
         if (request.method === "POST") return createArchiveSeries(request, env);
+        const seriesId = parseId(parts[2] ?? "");
+        if (parts.length === 3 && seriesId && request.method === "DELETE") return deleteArchiveSeries(request, env, seriesId);
         return json(request, env, { error: "Method not allowed" }, 405);
       }
       if (parts[1] !== "works") return json(request, env, { error: "Not found" }, 404);

@@ -1,4 +1,4 @@
-import { type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, Fragment, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import { cacheSnsdViewerWork, createSnsdManualChapter, deleteSnsdManualChapter, fetchSnsdManualChapters, fetchSnsdViewerContent, getCachedSnsdViewerWork, getSnsdReadProgress, getSnsdUserId, markSnsdWorkRead, readApiError, saveSnsdReadProgress, SNSD_VIEWER_WORK_CACHE_PREFIX, snsdApiUrl, SnsdManualChapter, SnsdWork, updateSnsdManualChapter } from "@/lib/snsd-api";
@@ -24,6 +24,89 @@ type MarkdownNode = {
   position?: { start: { offset?: number }; end: { offset?: number } };
   data?: { hName?: string; hProperties?: Record<string, unknown>; [key: string]: unknown };
 };
+
+const UNSAFE_POSTYPE_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript", "form", "button"]);
+const SAFE_POSTYPE_TAGS = new Set(["p", "strong", "em", "u", "s", "del", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "pre", "code", "sub", "sup"]);
+const POSTYPE_TAG_MAP: Record<string, string> = { b: "strong", i: "em" };
+
+function postypeHtmlText(html: string) {
+  return new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
+}
+
+function replacePostypeHtmlText(html: string, rules: NameReplacementRule[]) {
+  if (!rules.length) return html;
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const walker = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const parentTag = node.parentElement?.tagName.toLowerCase();
+    if (parentTag === "script" || parentTag === "style") continue;
+    node.nodeValue = replaceReaderNames(node.nodeValue ?? "", rules);
+  }
+  return parsed.body.innerHTML;
+}
+
+function renderPostypeHtml(html: string, ranges: SearchRange[], activeSearchMatch: number) {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  let textOffset = 0;
+
+  const renderNode = (node: Node, key: string): ReactNode => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.textContent ?? "";
+      const start = textOffset;
+      const end = start + value.length;
+      textOffset = end;
+      const matches = ranges.filter(range => range.start >= start && range.end <= end);
+      if (!matches.length) return value;
+      const parts: ReactNode[] = [];
+      let cursor = start;
+      matches.forEach((range, index) => {
+        if (range.start > cursor) parts.push(value.slice(cursor - start, range.start - start));
+        parts.push(createElement("mark", {
+          key: `${key}-match-${index}`,
+          className: range.globalIndex === activeSearchMatch ? `${styles.searchMatch} ${styles.searchMatchActive}` : styles.searchMatch,
+        }, value.slice(range.start - start, range.end - start)));
+        cursor = range.end;
+      });
+      if (cursor < end) parts.push(value.slice(cursor - start));
+      return createElement(Fragment, { key }, ...parts);
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+    const element = node as HTMLElement;
+    const tag = element.tagName.toLowerCase();
+    if (UNSAFE_POSTYPE_TAGS.has(tag)) return null;
+    const children = Array.from(element.childNodes).map((child, index) => renderNode(child, `${key}-${index}`));
+    if (tag === "img") return createElement("span", { key, className: styles.markdownImagePlaceholder }, `[이미지: ${element.getAttribute("alt") || "포함된 이미지"}]`);
+    if (tag === "br" || tag === "hr") return createElement(tag, { key });
+    if (tag === "a") {
+      const rawHref = element.getAttribute("href") ?? "";
+      try {
+        const href = new URL(rawHref, "https://www.postype.com");
+        if (href.protocol === "https:" || href.protocol === "http:") {
+          return createElement("a", { key, href: href.href, rel: "noreferrer", target: "_blank" }, ...children);
+        }
+      } catch { /* Render unsafe or invalid links as plain text. */ }
+      return createElement(Fragment, { key }, ...children);
+    }
+
+    const mappedTag = POSTYPE_TAG_MAP[tag] ?? tag;
+    let rendered: ReactNode = SAFE_POSTYPE_TAGS.has(mappedTag)
+      ? createElement(mappedTag, { key }, ...children)
+      : createElement(Fragment, { key }, ...children);
+
+    if (tag === "span") {
+      const style = element.getAttribute("style") ?? "";
+      const bold = /font-weight\s*:\s*(?:bold|[6-9]00)\b/i.test(style);
+      const italic = /font-style\s*:\s*(?:italic|oblique)\b/i.test(style);
+      if (bold) rendered = createElement("strong", { key: `${key}-strong` }, rendered);
+      if (italic) rendered = createElement("em", { key: `${key}-em` }, rendered);
+    }
+    return rendered;
+  };
+
+  return Array.from(parsed.body.childNodes).map((node, index) => renderNode(node, `root-${index}`));
+}
 
 function createSearchHighlightPlugin(source: string, ranges: SearchRange[], activeSearchMatch: number) {
   return () => (tree: MarkdownNode) => {
@@ -100,6 +183,7 @@ export default function SnsdViewer() {
   const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
   const [seriesWorksLoaded, setSeriesWorksLoaded] = useState(false);
   const [content, setContent] = useState("");
+  const [contentFormat, setContentFormat] = useState<"markdown" | "html">("markdown");
   const [fontSize, setFontSize] = useState(() => Number(window.localStorage.getItem("snsd-reader-font-size")) || 17);
   const [error, setError] = useState("");
   const [offlineRead, setOfflineRead] = useState(() => !navigator.onLine);
@@ -135,12 +219,14 @@ export default function SnsdViewer() {
   const nameRewriteWorkerRef = useRef<Worker | null>(null);
   const nameRewriteRequestRef = useRef(0);
   const paragraphs = useMemo(() => content ? content.split(/\r?\n\s*\r?\n/) : [], [content]);
-  const fallbackDisplayParagraphs = useMemo(() => paragraphs.map(paragraph => replaceReaderNames(paragraph, nameRules)), [nameRules, paragraphs]);
+  const fallbackDisplayParagraphs = useMemo(() => paragraphs.map(paragraph => contentFormat === "html"
+    ? replacePostypeHtmlText(paragraph, nameRules)
+    : replaceReaderNames(paragraph, nameRules)), [contentFormat, nameRules, paragraphs]);
   const [analyzedParagraphs, setAnalyzedParagraphs] = useState<string[] | null>(null);
   const displayParagraphs = chapterEditMode
     ? paragraphs
     : analyzedParagraphs ?? fallbackDisplayParagraphs;
-  const normalizedParagraphs = useMemo(() => displayParagraphs.map(paragraph => paragraph.toLocaleLowerCase("ko")), [displayParagraphs]);
+  const normalizedParagraphs = useMemo(() => displayParagraphs.map(paragraph => (contentFormat === "html" ? postypeHtmlText(paragraph) : paragraph).toLocaleLowerCase("ko")), [contentFormat, displayParagraphs]);
   const searchRanges = useMemo(() => {
     const query = submittedSearchQuery.trim().toLocaleLowerCase("ko");
     let globalIndex = 0;
@@ -188,7 +274,7 @@ export default function SnsdViewer() {
     nameRewriteWorkerRef.current?.terminate();
     nameRewriteWorkerRef.current = null;
     setAnalyzedParagraphs(null);
-    if (chapterEditMode || !paragraphs.length || !nameRules.length) return;
+    if (contentFormat === "html" || chapterEditMode || !paragraphs.length || !nameRules.length) return;
 
     const requestId = nameRewriteRequestRef.current + 1;
     nameRewriteRequestRef.current = requestId;
@@ -204,7 +290,7 @@ export default function SnsdViewer() {
       worker.terminate();
       if (nameRewriteWorkerRef.current === worker) nameRewriteWorkerRef.current = null;
     };
-  }, [chapterEditMode, nameRules, paragraphs]);
+  }, [chapterEditMode, contentFormat, nameRules, paragraphs]);
 
   useEffect(() => () => {
     nameRewriteWorkerRef.current?.terminate();
@@ -355,6 +441,7 @@ export default function SnsdViewer() {
       if (!loadedWork) throw new Error("작품을 찾을 수 없습니다.");
       if (!contentResponse.ok) throw new Error(await readApiError(contentResponse));
       const loadedContent = await contentResponse.text();
+      setContentFormat(contentResponse.headers.get("X-Content-Format") === "html" ? "html" : "markdown");
       setWork(loadedWork);
       const fromArchive = loadedWork.collection === "archive" || requestedFromArchive;
       if (fromArchive && loadedWork.series_id) {
@@ -987,7 +1074,13 @@ export default function SnsdViewer() {
               <button type="button" onClick={() => moveSeriesEntry(1)} disabled={seriesWorks[seriesWorks.length - 1]?.id === work?.id}>다음 ›</button>
             </nav>
           )}
-          {content && displayParagraphs.map((paragraph, index) => usesMarkdown
+          {content && displayParagraphs.map((paragraph, index) => contentFormat === "html"
+            ? (
+              <div className={`${styles.markdownParagraph} ${styles.htmlParagraph}`} ref={element => { paragraphRefs.current[index] = element; }} key={index}>
+                {renderPostypeHtml(paragraph, searchRanges[index] ?? [], activeSearchMatch)}
+              </div>
+            )
+            : usesMarkdown
             ? (
               <div className={styles.markdownParagraph} ref={element => { paragraphRefs.current[index] = element; }} key={index}>
                 <ReactMarkdown
