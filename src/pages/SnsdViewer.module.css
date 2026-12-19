@@ -30,12 +30,13 @@
 .fontAdjuster button { width: 28px; height: 28px; padding: 0; border: 1px solid var(--viewer-border); border-radius: 7px; background: transparent; color: var(--viewer-text); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
 .fontAdjuster button:disabled { cursor: default; opacity: .35; }
 .fontAdjuster output { min-width: 38px; color: var(--viewer-text); font-size: 13px; text-align: center; }
-.reader { box-sizing: border-box; width: 100%; max-width: 916px; margin: 0 auto; padding: clamp(34px, 5vw, 64px) 48px 120px; }
+.reader { box-sizing: border-box; width: 100%; max-width: 916px; margin: 0 auto; padding: clamp(34px, 5vw, 64px) 48px 160px; }
 .reader article { line-height: 1.95; letter-spacing: -.01em; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
 .renameTrigger { -webkit-touch-callout: none; user-select: none; }
 .paragraph { margin: 0; }
 .paragraph + .paragraph { margin-top: 1.95em; }
-.seriesNavigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 32px; padding: 10px 12px; border: 1px solid var(--viewer-border); border-radius: 10px; color: var(--viewer-muted); font-size: 13px; }
+.seriesNavigation { position: fixed; right: 12px; bottom: max(16px, env(safe-area-inset-bottom)); left: 12px; z-index: 12; display: flex; width: min(640px, calc(100% - 24px)); box-sizing: border-box; align-items: center; justify-content: space-between; gap: 12px; margin: 0 auto; padding: 11px 18px; border: 1px solid var(--viewer-border); border-radius: 999px; background: color-mix(in srgb, var(--viewer-surface) 92%, transparent); box-shadow: 0 6px 24px rgba(0,0,0,.14); backdrop-filter: blur(14px); color: var(--viewer-muted); font-size: 13px; transition: opacity .2s ease, transform .2s ease; }
+.seriesNavigationHidden { pointer-events: none; opacity: 0; transform: translateY(12px); }
 .seriesNavigation button { padding: 4px 0; border: 0; background: transparent; color: var(--viewer-text); font: inherit; font-weight: 600; cursor: pointer; }
 .seriesNavigation button:disabled { color: var(--viewer-muted); cursor: default; opacity: .45; }
 .searchMatch { border-radius: 3px; background: rgba(255, 202, 58, .45); color: inherit; }
@@ -116,7 +117,7 @@
 .visuallyHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 @keyframes chapterBackdropIn { from { background: rgba(0,0,0,0); } to { background: rgba(0,0,0,.42); } }
 @keyframes chapterSlideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
-@media (max-width: 600px) { .header { padding: 8px 12px; } .reader { padding: 34px 20px 100px; } .chapterSheet { width: min(430px, 76vw); } }
+@media (max-width: 600px) { .header { padding: 8px 12px; } .reader { padding: 34px 20px 140px; } .chapterSheet { width: min(430px, 76vw); } }
 @media (max-width: 480px) { .nameRenameOverlay { align-items: flex-end; padding: 8px; } .nameRenameDialog { width: 100%; max-height: min(86dvh, 760px); gap: 12px; padding: 17px; border-radius: 16px 16px 12px 12px; } }
 @media (max-width: 360px) { .header { grid-template-columns: 60px minmax(0, 1fr) auto; padding-right: 8px; padding-left: 8px; } .headerActions { gap: 0; } .iconButton { width: 31px; } .workMeta span { display: none; } .header strong { font-size: 14px; } }
 @media (prefers-reduced-motion: reduce) { .header { transition: none; } .chapterOverlay, .chapterSheet { animation: none; } }

@@ -874,7 +874,7 @@ export default function SnsdViewer() {
           style={{ fontSize }}
         >
           {seriesWorks.length > 1 && (
-            <nav className={styles.seriesNavigation} aria-label="시리즈 이동">
+            <nav className={`${styles.seriesNavigation} ${headerHidden ? styles.seriesNavigationHidden : ""}`} aria-label="시리즈 이동" aria-hidden={headerHidden}>
               <button type="button" onClick={() => moveSeriesEntry(-1)} disabled={seriesWorks[0]?.id === work?.id}>‹ 이전</button>
               <span>{work?.series_order ?? seriesWorks.findIndex(candidate => candidate.id === work?.id) + 1} / {seriesWorks.length}화</span>
               <button type="button" onClick={() => moveSeriesEntry(1)} disabled={seriesWorks[seriesWorks.length - 1]?.id === work?.id}>다음 ›</button>
