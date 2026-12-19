@@ -6,6 +6,13 @@ interface Env {
   FILES: R2Bucket;
   ALLOWED_ORIGIN: string;
   SNSD_MAINTENANCE_TOKEN?: string;
+  BROWSER: {
+    quickAction(action: "content", options: {
+      url: string;
+      gotoOptions?: { waitUntil?: "networkidle2"; timeout?: number };
+      actionTimeout?: number;
+    }): Promise<Response>;
+  };
 }
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
@@ -205,6 +212,38 @@ async function fetchPostype(url: string | URL, init: RequestInit = {}) {
   throw lastError instanceof Error ? lastError : new Error("포스타입 응답이 지연되고 있습니다.");
 }
 
+async function fetchRenderedPostypePage(url: string | URL, env: Env) {
+  const response = await env.BROWSER.quickAction("content", {
+    url: String(url),
+    gotoOptions: { waitUntil: "networkidle2", timeout: 45_000 },
+    actionTimeout: 55_000,
+  });
+  if (!response.ok) throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status})`);
+
+  const raw = await readPostypeText(response, 20 * 1024 * 1024, 55_000);
+  let html = raw;
+  let finalUrl = response.url || String(url);
+  let result: {
+    success?: boolean;
+    result?: string;
+    errors?: Array<{ message?: string }>;
+    meta?: { finalUrl?: string; status?: number };
+  } | undefined;
+  try {
+    result = JSON.parse(raw);
+  } catch { /* Some Browser Run versions return the rendered HTML directly. */ }
+  if (result) {
+    if (result.success === false) throw new Error(result.errors?.[0]?.message || "브라우저가 원문 페이지를 읽지 못했습니다.");
+    if (typeof result.result === "string") {
+      html = result.result;
+      finalUrl = result.meta?.finalUrl || finalUrl;
+      if (result.meta?.status && result.meta.status >= 400) throw new Error(`원문 페이지에 접근할 수 없습니다. (${result.meta.status})`);
+    }
+  }
+  if (!/<html\b/i.test(html)) throw new Error("브라우저가 원문 HTML을 반환하지 않았습니다.");
+  return { html, finalUrl };
+}
+
 async function readPostypeText(response: Response, maxBytes = 12 * 1024 * 1024, timeoutMs = 12_000) {
   const contentLength = Number(response.headers.get("Content-Length"));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) throw new Error("포스타입 응답이 너무 큽니다.");
@@ -261,13 +300,30 @@ async function listPostypeSeriesPosts(seriesId: string, username: string) {
       const candidateUrl = String(feed.url ?? feed.postUrl ?? post.url ?? "");
       const postId = String(feed.postId ?? post.id ?? entry.postId ?? "");
       const url = candidateUrl.startsWith("https://") ? canonicalPostypeUrl(candidateUrl) : postId ? canonicalPostypeUrl(`https://www.postype.com/@${username}/post/${postId}`) : "";
-      if (url && /^\/@[^/]+\/post\/\d+$/.test(new URL(url).pathname)) posts.set(url, String(feed.title ?? post.title ?? entry.title ?? ""));
+      if (url && /^\/@[^/]+\/post\/\d+$/.test(new URL(url).pathname)) posts.set(url, String(post.title ?? feed.title ?? entry.title ?? ""));
     }
     const totalPages = data.totalPages ?? data.page?.totalPages;
     const isLast = data.last ?? data.page?.last;
     if (isLast === true || (Number.isInteger(totalPages) && page + 1 >= Number(totalPages)) || items.length < size) return [...posts].map(([url, title]) => ({ url, title }));
   }
   throw new Error("시리즈가 너무 커서 회차 목록을 한 번에 확인하지 못했습니다. 나눠서 가져와주세요.");
+}
+
+function extractPostypeSeriesPosts(html: string, username: string) {
+  const component = html.match(/<([a-z][\w:-]*)\b[^>]*data-sentry-component=["']SeriesPostList["'][^>]*>/i);
+  if (component?.index === undefined) return [];
+  const section = extractBalancedElement(html, component[1], component.index);
+  const posts = new Map<string, string>();
+  for (const match of section.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    try {
+      const url = canonicalPostypeUrl(new URL(decodeHtml(match[1]), "https://www.postype.com").toString());
+      const path = new URL(url).pathname;
+      if (!new RegExp(`^/@${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/post/\\d+$`).test(path)) continue;
+      const title = decodeHtml(match[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+      if (title && !/^(첫 화 보기|이어 보기)$/.test(title)) posts.set(url, title);
+    } catch { /* Ignore non-Postype links. */ }
+  }
+  return [...posts].map(([url, title]) => ({ url, title }));
 }
 
 async function previewPostype(request: Request, env: Env) {
@@ -280,16 +336,21 @@ async function previewPostype(request: Request, env: Env) {
     return json(request, env, { error: "포스타입 작품 또는 시리즈 링크를 입력해주세요." }, 400);
   }
 
-  const response = await fetchPostype(source, { headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
-  if (!response.ok) return json(request, env, { error: `원문 페이지를 불러오지 못했습니다. (${response.status})` }, 400);
-  const finalUrl = response.url || source.toString();
+  let html: string;
+  let finalUrl: string;
+  try {
+    ({ html, finalUrl } = await fetchRenderedPostypePage(canonicalPostypeUrl(source.toString()), env));
+  } catch (error) {
+    return json(request, env, { error: error instanceof Error ? error.message : "브라우저로 원문 페이지를 불러오지 못했습니다." }, 502);
+  }
   if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
-  const html = await readPostypeText(response);
   if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   const isSeries = source.pathname.includes("/series/");
   if (isSeries) {
     const username = source.pathname.split("/")[1].slice(1);
-    const posts = await listPostypeSeriesPosts(source.pathname.match(/\/series\/(\d+)/)?.[1] ?? "", username);
+    const seriesId = source.pathname.match(/\/series\/(\d+)/)?.[1] ?? "";
+    const posts = extractPostypeSeriesPosts(html, username);
+    if (!posts.length) posts.push(...await listPostypeSeriesPosts(seriesId, username));
     const tags = extractPostypeTags(html);
     const inferred = inferArchiveFields(tags);
     return json(request, env, {
@@ -352,15 +413,18 @@ async function importPostypePost(request: Request, env: Env) {
   const alreadyStored = await env.tagspark_snsd.prepare("SELECT id, title FROM works WHERE source_url = ? LIMIT 1").bind(requestedUrl).first<{ id: number; title: string }>();
   if (alreadyStored) return json(request, env, { status: "exists", workId: alreadyStored.id, title: alreadyStored.title });
 
-  const response = await fetchPostype(requestedUrl, { headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
-  if (!response.ok) return json(request, env, { error: `원문 회차를 불러오지 못했습니다. (${response.status})` }, 400);
-  const finalUrl = response.url || requestedUrl;
+  let html: string;
+  let finalUrl: string;
+  try {
+    ({ html, finalUrl } = await fetchRenderedPostypePage(requestedUrl, env));
+  } catch (error) {
+    return json(request, env, { error: error instanceof Error ? error.message : "브라우저로 원문 회차를 불러오지 못했습니다." }, 502);
+  }
   let canonicalFinalUrl: string;
   try { canonicalFinalUrl = canonicalPostypeUrl(finalUrl); } catch { return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400); }
   const existingFinal = await env.tagspark_snsd.prepare("SELECT id, title FROM works WHERE source_url = ? LIMIT 1").bind(canonicalFinalUrl).first<{ id: number; title: string }>();
   if (existingFinal) return json(request, env, { status: "exists", workId: existingFinal.id, title: existingFinal.title });
 
-  const html = await readPostypeText(response);
   if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   const content = postypeHtmlToMarkdown(html);
   if (!content) return json(request, env, { error: "본문을 읽지 못했습니다. 공개 회차인지 확인해주세요." }, 422);
