@@ -56,7 +56,8 @@
 .markdownParagraph pre code { padding: 0; background: transparent; }
 .markdownParagraph a { color: inherit; text-decoration: underline; text-underline-offset: .15em; }
 .markdownImagePlaceholder { color: var(--viewer-muted); font-size: .9em; }
-.seriesNavigation { position: fixed; right: 0; bottom: max(16px, env(safe-area-inset-bottom)); left: 0; z-index: 12; display: grid; width: min(320px, calc(100% - 32px)); box-sizing: border-box; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; margin: 0 auto; padding: 6px 9px; border: 1px solid var(--viewer-border); border-radius: 999px; background: color-mix(in srgb, var(--viewer-surface) 94%, transparent); box-shadow: 0 6px 24px rgba(0,0,0,.14); backdrop-filter: blur(14px); color: var(--viewer-muted); font-size: 12px; }
+.seriesNavigation { position: fixed; right: 0; bottom: max(16px, env(safe-area-inset-bottom)); left: 0; z-index: 12; display: grid; width: min(320px, calc(100% - 32px)); box-sizing: border-box; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; margin: 0 auto; padding: 6px 9px; border: 1px solid var(--viewer-border); border-radius: 999px; background: color-mix(in srgb, var(--viewer-surface) 94%, transparent); box-shadow: 0 6px 24px rgba(0,0,0,.14); backdrop-filter: blur(14px); color: var(--viewer-muted); font-size: 12px; transition: opacity .2s ease, transform .2s ease; }
+.seriesNavigationHidden { pointer-events: none; opacity: 0; transform: translateY(12px); }
 .seriesNavigation button { min-height: 34px; padding: 3px 5px; border: 0; border-radius: 999px; background: transparent; color: var(--viewer-text); font: inherit; font-weight: 600; cursor: pointer; }
 .seriesNavigationSide:first-child { justify-self: start; }
 .seriesNavigationSide:last-child { justify-self: end; }
@@ -70,18 +71,18 @@
 .chapterSheet { display: flex; flex-direction: column; width: min(430px, 100%); height: 100%; overflow: hidden; border-left: 1px solid var(--viewer-border); background: var(--viewer-surface); box-shadow: -12px 0 36px rgba(0,0,0,.18); animation: chapterSlideIn .24s ease-out; }
 .archiveChapterOverlay { align-items: flex-end; justify-content: center; padding: 0; }
 .archiveChapterOverlay .archiveChapterSheet { position: relative; width: 100%; height: min(76dvh, 760px); max-height: calc(100dvh - 48px); margin: 0; border: 0; border-top: 1px solid var(--viewer-border); border-radius: 30px 30px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.16); animation: chapterSlideUp .24s ease-out; }
-.archiveSheetHandle { width: 48px; height: 5px; flex: 0 0 auto; margin: 16px auto 18px; border-radius: 999px; background: var(--viewer-border); }
-.archiveChapterSheet .chapterSheetHeader { position: absolute; top: 9px; right: 12px; padding: 0; }
-.archiveChapterSheet .chapterHeaderActions button { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--viewer-header); font-size: 23px; }
+.archiveSheetHandle { position: absolute; top: 18px; left: 50%; width: 48px; height: 5px; margin: 0; border-radius: 999px; background: var(--viewer-border); transform: translateX(-50%); }
+.archiveChapterSheet .chapterSheetHeader { position: relative; display: flex; width: 100%; height: 52px; flex: 0 0 52px; box-sizing: border-box; align-items: center; justify-content: flex-end; padding: 0 16px; }
+.archiveChapterSheet .chapterHeaderActions button { display: grid; width: 34px; height: 34px; box-sizing: border-box; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--viewer-muted); font-size: 22px; line-height: 1; }
 .archiveChapterSheet .chapterList { padding: 0 0 calc(18px + env(safe-area-inset-bottom)); }
-.archiveChapterSheet .chapterItem { min-height: 88px; }
+.archiveChapterSheet .chapterItem { min-height: 76px; }
 .archiveChapterItemCurrent { background: color-mix(in srgb, #8ba8f5 16%, var(--viewer-surface)); }
 .archiveChapterItemCurrent .archiveChapterLocation { opacity: 1; }
-.archiveChapterLocation { grid-template-columns: 64px minmax(0, 1fr); gap: 16px; padding: 17px 24px; }
-.archiveChapterLocation > .archiveChapterOrder { color: var(--viewer-muted); font-size: 16px; font-weight: 500; text-align: center; }
+.archiveChapterLocation { grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 14px 20px; }
+.archiveChapterLocation > .archiveChapterOrder { color: var(--viewer-muted); font-size: 14px; font-weight: 500; text-align: center; }
 .archiveChapterLocation > .archiveChapterInfo { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; overflow: hidden; white-space: normal; }
-.archiveChapterInfo > .archiveChapterTitle { max-width: 100%; color: var(--viewer-text); font-size: 18px; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; }
-.archiveChapterInfo > .archiveChapterAuthor { color: var(--viewer-muted); font-size: 15px; font-weight: 400; line-height: 1.4; text-overflow: ellipsis; }
+.archiveChapterInfo > .archiveChapterTitle { max-width: 100%; color: var(--viewer-text); font-size: 16px; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; }
+.archiveChapterInfo > .archiveChapterAuthor { color: var(--viewer-muted); font-size: 13px; font-weight: 400; line-height: 1.4; text-overflow: ellipsis; }
 .archiveChapterLocation.chapterRead { opacity: .48; }
 .archiveChapterItemCurrent .archiveChapterLocation.chapterRead { opacity: 1; }
 .archiveChapterItemCurrent .archiveChapterTitle { color: var(--viewer-text); }

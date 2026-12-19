@@ -1172,7 +1172,7 @@ export default function SnsdViewer() {
           style={{ fontSize }}
         >
           {isArchiveRecord && (
-            <nav className={styles.seriesNavigation} aria-label="회차 이동">
+            <nav className={`${styles.seriesNavigation} ${headerHidden ? styles.seriesNavigationHidden : ""}`} aria-label="회차 이동" aria-hidden={headerHidden}>
               <button className={styles.seriesNavigationSide} type="button" onClick={() => moveSeriesEntry(-1)} disabled={seriesWorks.length < 2 || seriesWorks[0]?.id === work?.id}>‹ 이전</button>
               <button className={styles.seriesNavigationCenter} type="button" onClick={openChapterList} aria-label={`목차 열기, ${currentArchiveEpisode} / ${archiveSeriesEntries.length}화`} aria-expanded={chaptersOpen}>
                 <MenuIcon /><span>{currentArchiveEpisode} / {archiveSeriesEntries.length}화</span>
