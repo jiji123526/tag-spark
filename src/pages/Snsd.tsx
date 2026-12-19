@@ -1086,17 +1086,13 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   </div>
                 </div>
                 <div className={styles.postContent}>
-                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
-                  {work.reason && (
+                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}{isArchive && work.series_id && work.series_work_count ? ` (${work.series_work_count})` : ""}</a>
+                  {!isArchive && work.reason && (
                     <p className={styles.recommendation}>{work.reason}</p>
-                  )}
-                  {isArchive && (work.series_work_count ?? 0) > 1 && (
-                    <p className={styles.recommendation}>작품 {work.series_work_count}개 · 목차에서 선택</p>
                   )}
                   <div className={styles.pairingTags} aria-label={`커플링: ${work.pairing}`}>
                     {isArchive && work.group_name && <button className={styles.pairingTag} type="button" onClick={() => searchPairing(work.group_name!)}>#{work.group_name}</button>}
                     {pairingTags(work.pairing).map((tag, index) => <button className={styles.pairingTag} type="button" onClick={() => searchPairing(tag)} key={`${tag}-${index}`}>#{tag}</button>)}
-                    {isArchive && work.series_title && work.series_title !== work.title && <span className={styles.pairingTag}>#{work.series_title}{work.series_order ? ` · ${work.series_order}화` : ""}</span>}
                   </div>
                   {progress && progressPercent > 0 && (
                     <div className={styles.readProgress} aria-label={`읽기 진행률 ${progressPercent}%`}>
