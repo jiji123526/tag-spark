@@ -46,7 +46,7 @@
 .markdownParagraph h2 { font-size: 1.35em; }
 .markdownParagraph h3 { font-size: 1.18em; }
 .markdownParagraph h4, .markdownParagraph h5, .markdownParagraph h6 { font-size: 1.05em; }
-.markdownParagraph p { margin: 0; white-space: normal; }
+.markdownParagraph p { margin: 0; white-space: pre-line; }
 .markdownParagraph blockquote { margin: .5em 0; padding: .1em 0 .1em 1em; border-left: 3px solid var(--viewer-border); color: var(--viewer-muted); }
 .markdownParagraph ul, .markdownParagraph ol { margin: .25em 0; padding-left: 1.45em; }
 .markdownParagraph li + li { margin-top: .3em; }
