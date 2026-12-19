@@ -1087,7 +1087,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 </div>
                 <div className={styles.postContent}>
                   <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}{isArchive && work.series_id && work.series_work_count ? ` (${work.series_work_count})` : ""}</a>
-                  {!isArchive && work.reason && (
+                  {work.reason && (
                     <p className={styles.recommendation}>{work.reason}</p>
                   )}
                   <div className={styles.pairingTags} aria-label={`커플링: ${work.pairing}`}>
