@@ -1,21 +1,45 @@
 import iconv from "iconv-lite";
+import { launch, type BrowserContextOptions, type BrowserWorker } from "@cloudflare/playwright";
 import { countSnsdChapters } from "../../../src/lib/snsd-chapters";
 
 interface Env {
   tagspark_snsd: D1Database;
+  POSTYPE_AUTH_STATE: KVNamespace;
   FILES: R2Bucket;
   ALLOWED_ORIGIN: string;
   SNSD_MAINTENANCE_TOKEN?: string;
-  BROWSER: {
-    quickAction(action: "content", options: {
-      url: string;
-      gotoOptions?: { waitUntil?: "networkidle2"; timeout?: number };
-      actionTimeout?: number;
-    }): Promise<Response>;
-  };
+  BROWSER: BrowserWorker;
 }
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
+const POSTYPE_AUTH_STATE_KEY = "postype-state";
+
+type PostypeStorageState = Exclude<NonNullable<BrowserContextOptions["storageState"]>, string>;
+
+function isPostypeHost(host: string) {
+  const normalized = host.replace(/^\./, "").toLowerCase();
+  return normalized === "postype.com" || normalized.endsWith(".postype.com");
+}
+
+function filterPostypeStorageState(state: PostypeStorageState): PostypeStorageState {
+  return {
+    cookies: state.cookies.filter(cookie => isPostypeHost(cookie.domain)),
+    origins: state.origins.filter(origin => {
+      try { return isPostypeHost(new URL(origin.origin).hostname); }
+      catch { return false; }
+    }),
+  };
+}
+
+async function loadPostypeStorageState(env: Env): Promise<PostypeStorageState> {
+  const savedState = await env.POSTYPE_AUTH_STATE.get(POSTYPE_AUTH_STATE_KEY);
+  if (!savedState) throw new Error("포스타입 로그인 상태가 연결되지 않았어요. 로그인 상태를 KV에 저장해주세요.");
+  try {
+    return filterPostypeStorageState(JSON.parse(savedState) as PostypeStorageState);
+  } catch {
+    throw new Error("포스타입 로그인 상태를 읽지 못했어요. KV의 로그인 상태를 다시 저장해주세요.");
+  }
+}
 
 function bytesEqual(left: Uint8Array, right: Uint8Array) {
   if (left.byteLength !== right.byteLength) return false;
@@ -92,7 +116,9 @@ function extractBalancedElement(html: string, tag: string, openingIndex: number)
 }
 
 function extractPostypeBodyHtml(html: string) {
-  const safeHtml = html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "");
+  const safeHtml = html
+    .replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "")
+    .replace(/<div\b(?=[^>]*\bid=["']paid_product_list["'])[^>]*>[\s\S]*?<\/div>/gi, "");
   const contentClasses = /(?:post[-_]?content|post__content|post-body|article-body|content-body|fr-view|ql-editor)/i;
   const openingTags = /<(div|section)\b[^>]*>/gi;
   let match: RegExpExecArray | null;
@@ -263,35 +289,28 @@ async function fetchPostype(url: string | URL, init: RequestInit = {}) {
 }
 
 async function fetchRenderedPostypePage(url: string | URL, env: Env) {
-  const response = await env.BROWSER.quickAction("content", {
-    url: String(url),
-    gotoOptions: { waitUntil: "networkidle2", timeout: 45_000 },
-    actionTimeout: 55_000,
-  });
-  if (!response.ok) throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status}) 잠시 후 다시 시도해주세요.`);
-
-  const raw = await readPostypeText(response, 20 * 1024 * 1024, 55_000);
-  let html = raw;
-  let finalUrl = response.url || String(url);
-  let result: {
-    success?: boolean;
-    result?: string;
-    errors?: Array<{ message?: string }>;
-    meta?: { finalUrl?: string; status?: number };
-  } | undefined;
+  const storageState = await loadPostypeStorageState(env);
+  const browser = await launch(env.BROWSER);
   try {
-    result = JSON.parse(raw);
-  } catch { /* Some Browser Run versions return the rendered HTML directly. */ }
-  if (result) {
-    if (result.success === false) throw new Error(result.errors?.[0]?.message || "브라우저가 원문 페이지를 읽지 못했습니다. 잠시 후 다시 시도해주세요.");
-    if (typeof result.result === "string") {
-      html = result.result;
-      finalUrl = result.meta?.finalUrl || finalUrl;
-      if (result.meta?.status && result.meta.status >= 400) throw new Error(`원문 페이지에 접근할 수 없습니다. (${result.meta.status}) 잠시 후 다시 시도해주세요.`);
+    const context = await browser.newContext({ storageState });
+    const page = await context.newPage();
+    const response = await page.goto(String(url), { waitUntil: "domcontentloaded", timeout: 45_000 });
+    if (response && response.status() >= 400) {
+      throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status()}) 잠시 후 다시 시도해주세요.`);
     }
+    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
+    await page.locator("#post-content, [data-sentry-component='SeriesPostList']").first().waitFor({ state: "attached", timeout: 8_000 }).catch(() => {});
+
+    const html = await page.content();
+    const finalUrl = page.url();
+    if (!/<html\b/i.test(html)) throw new Error("원문 페이지를 불러오지 못했어요. 잠시 후 다시 시도해주세요.");
+
+    const updatedState = await context.storageState({ indexedDB: true });
+    await env.POSTYPE_AUTH_STATE.put(POSTYPE_AUTH_STATE_KEY, JSON.stringify(filterPostypeStorageState(updatedState)));
+    return { html, finalUrl };
+  } finally {
+    await browser.close();
   }
-  if (!/<html\b/i.test(html)) throw new Error("원문 페이지를 불러오지 못했어요. 잠시 후 다시 시도해주세요.");
-  return { html, finalUrl };
 }
 
 async function readPostypeText(response: Response, maxBytes = 12 * 1024 * 1024, timeoutMs = 12_000) {
@@ -394,19 +413,35 @@ async function previewPostype(request: Request, env: Env) {
     return json(request, env, { error: error instanceof Error ? error.message : "브라우저로 원문 페이지를 불러오지 못했습니다." }, 502);
   }
   if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
-  if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   const isSeries = source.pathname.includes("/series/");
+  if (!isSeries && isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   if (isSeries) {
     const username = source.pathname.split("/")[1].slice(1);
     const seriesId = source.pathname.match(/\/series\/(\d+)/)?.[1] ?? "";
-    const posts = extractPostypeSeriesPosts(html, username);
-    if (!posts.length) posts.push(...await listPostypeSeriesPosts(seriesId, username));
-    const tags = extractPostypeTags(html);
+    const pagePosts = extractPostypeSeriesPosts(html, username);
+    let posts: Array<{ url: string; title: string }>;
+    try {
+      const apiPosts = await listPostypeSeriesPosts(seriesId, username);
+      posts = apiPosts.length ? apiPosts : pagePosts.reverse();
+    } catch {
+      posts = pagePosts.reverse();
+    }
+    if (!posts.length) return json(request, env, { error: "시리즈의 첫 회차를 찾지 못했어요. 공개된 시리즈인지 확인해주세요." }, 422);
+
+    let firstPostHtml = "";
+    try {
+      ({ html: firstPostHtml } = await fetchRenderedPostypePage(posts[0].url, env));
+    } catch (error) {
+      return json(request, env, { error: error instanceof Error ? error.message : "첫 회차 정보를 읽지 못했습니다." }, 502);
+    }
+    if (isPostypeJavaScriptShell(firstPostHtml)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
+
+    const tags = extractPostypeTags(firstPostHtml);
     const inferred = inferArchiveFields(tags);
     return json(request, env, {
       kind: "series",
-      title: getPostypeHeading(html, "h1") || getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, ""),
-      author: getPostypeAuthor(html) || getPostypeMeta(html, "article:author") || username,
+      title: getPostypeTitle(firstPostHtml) || posts[0].title || getPostypeHeading(html, "h1") || getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, ""),
+      author: getPostypeAuthor(firstPostHtml) || getPostypeMeta(firstPostHtml, "article:author") || username,
       tags,
       ...inferred,
       posts,

@@ -1390,7 +1390,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                         <button type="button" disabled={cardOfflineBusy} onClick={() => { setOpenMenu(null); void toggleOfflineSaved(work); }}>
                           {cardOfflineBusy ? "저장 중…" : allOfflineSaved ? "오프라인에서 제거" : "오프라인 저장"}
                         </button>
-                        {isArchive && work.source_url && <a href={work.source_url} target="_blank" rel="noopener noreferrer" onClick={() => setOpenMenu(null)}>원본 링크 열기</a>}
+                        {isArchive && work.source_url && <a href={work.source_url} target="_blank" rel="noopener noreferrer" onClick={() => setOpenMenu(null)}>원본 링크 보기</a>}
                         {isArchive && work.series_id ? (
                           <button type="button" disabled={cardDownloadBusy} onClick={() => { setOpenMenu(null); void downloadSeries(work); }}>
                             <DownloadIcon />{cardDownloadBusy ? "파일 묶는 중…" : "파일 다운로드"}
