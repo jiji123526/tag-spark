@@ -945,6 +945,8 @@ export default function SnsdViewer() {
   const archiveSeriesEntries = isArchiveRecord && work
     ? (seriesWorks.length ? seriesWorks : [work])
     : [];
+  const currentArchiveEpisode = work?.series_order
+    ?? Math.max(1, archiveSeriesEntries.findIndex(entry => entry.id === work?.id) + 1);
 
   const openArchiveSeriesEntry = (entry: SnsdWork) => {
     setChaptersOpen(false);
@@ -1157,9 +1159,9 @@ export default function SnsdViewer() {
               </div>
             )}
           </div>
-          <div className={styles.controlWrapper}>
+          {!isArchiveViewer && <div className={styles.controlWrapper}>
             <button className={styles.iconButton} type="button" onClick={openChapterList} aria-label="목차 열기" aria-expanded={chaptersOpen}><MenuIcon /></button>
-          </div>
+          </div>}
         </div>
       </header>
       {offlineRead && <div className={styles.offlineBanner} role="status">오프라인 저장본으로 읽는 중</div>}
@@ -1169,11 +1171,13 @@ export default function SnsdViewer() {
           ref={readerArticleRef}
           style={{ fontSize }}
         >
-          {seriesWorks.length > 1 && (
-            <nav className={`${styles.seriesNavigation} ${headerHidden ? styles.seriesNavigationHidden : ""}`} aria-label="시리즈 이동" aria-hidden={headerHidden}>
-              <button type="button" onClick={() => moveSeriesEntry(-1)} disabled={seriesWorks[0]?.id === work?.id}>‹ 이전</button>
-              <span>{work?.series_order ?? seriesWorks.findIndex(candidate => candidate.id === work?.id) + 1} / {seriesWorks.length}화</span>
-              <button type="button" onClick={() => moveSeriesEntry(1)} disabled={seriesWorks[seriesWorks.length - 1]?.id === work?.id}>다음 ›</button>
+          {isArchiveRecord && (
+            <nav className={styles.seriesNavigation} aria-label="회차 이동">
+              <button className={styles.seriesNavigationSide} type="button" onClick={() => moveSeriesEntry(-1)} disabled={seriesWorks.length < 2 || seriesWorks[0]?.id === work?.id}>‹ 이전</button>
+              <button className={styles.seriesNavigationCenter} type="button" onClick={openChapterList} aria-label={`목차 열기, ${currentArchiveEpisode} / ${archiveSeriesEntries.length}화`} aria-expanded={chaptersOpen}>
+                <MenuIcon /><span>{currentArchiveEpisode} / {archiveSeriesEntries.length}화</span>
+              </button>
+              <button className={styles.seriesNavigationSide} type="button" onClick={() => moveSeriesEntry(1)} disabled={seriesWorks.length < 2 || seriesWorks[seriesWorks.length - 1]?.id === work?.id}>다음 ›</button>
             </nav>
           )}
           {content && displayParagraphs.map((paragraph, index) => contentFormat === "html"
@@ -1201,8 +1205,8 @@ export default function SnsdViewer() {
         </article>}
       </main>
       {chaptersOpen && (
-        <div className={styles.chapterOverlay} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
-          <section className={styles.chapterSheet} role="dialog" aria-modal="true" aria-labelledby="chapter-title">
+        <div className={`${styles.chapterOverlay} ${isArchiveViewer ? styles.archiveChapterOverlay : ""}`} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
+          <section className={`${styles.chapterSheet} ${isArchiveViewer ? styles.archiveChapterSheet : ""}`} role="dialog" aria-modal="true" aria-labelledby="chapter-title">
             <div className={styles.chapterSheetHeader}>
               <h2 id="chapter-title">{isArchiveRecord ? `${work?.series_title || "시리즈"} · ${archiveSeriesEntries.length}화` : <>{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</>}</h2>
               <div className={styles.chapterHeaderActions}>
