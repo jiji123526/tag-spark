@@ -1,5 +1,6 @@
 import { type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
+import ReactMarkdown from "react-markdown";
 import { cacheSnsdViewerWork, createSnsdManualChapter, deleteSnsdManualChapter, fetchSnsdManualChapters, fetchSnsdViewerContent, getCachedSnsdViewerWork, getSnsdReadProgress, getSnsdUserId, markSnsdWorkRead, readApiError, saveSnsdReadProgress, SNSD_VIEWER_WORK_CACHE_PREFIX, snsdApiUrl, SnsdManualChapter, SnsdWork, updateSnsdManualChapter } from "@/lib/snsd-api";
 import { detectSnsdChapters, SnsdChapter } from "@/lib/snsd-chapters";
 import { hasHangulBatchim, nameOccurrences, replaceReaderNames, splitKoreanName, type NameReplacementRule } from "@/lib/snsd-name-rewriter";
@@ -13,7 +14,57 @@ type SearchRange = {
   start: number;
   end: number;
   globalIndex: number;
+  paragraphIndex: number;
 };
+
+type MarkdownNode = {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+  data?: { hName?: string; hProperties?: Record<string, unknown>; [key: string]: unknown };
+};
+
+function createSearchHighlightPlugin(source: string, ranges: SearchRange[], activeSearchMatch: number) {
+  return () => (tree: MarkdownNode) => {
+    const visit = (parent: MarkdownNode) => {
+      if (!parent.children) return;
+      const children: MarkdownNode[] = [];
+      parent.children.forEach(child => {
+        const start = child.position?.start.offset;
+        const end = child.position?.end.offset;
+        if (child.type !== "text" || typeof child.value !== "string" || start === undefined || end === undefined) {
+          visit(child);
+          children.push(child);
+          return;
+        }
+
+        const matches = ranges.filter(range => range.start >= start && range.end <= end);
+        if (!matches.length) {
+          children.push(child);
+          return;
+        }
+        let cursor = start;
+        matches.forEach(range => {
+          if (range.start > cursor) children.push({ ...child, value: source.slice(cursor, range.start) });
+          children.push({
+            ...child,
+            value: source.slice(range.start, range.end),
+            data: {
+              ...child.data,
+              hName: "mark",
+              hProperties: { className: range.globalIndex === activeSearchMatch ? `${styles.searchMatch} ${styles.searchMatchActive}` : styles.searchMatch },
+            },
+          });
+          cursor = range.end;
+        });
+        if (cursor < end) children.push({ ...child, value: source.slice(cursor, end) });
+      });
+      parent.children = children;
+    };
+    visit(tree);
+  };
+}
 
 const NAME_REPLACEMENT_KEY_PREFIX = "snsd-name-replacements-";
 
@@ -33,9 +84,10 @@ function readNameReplacementRules(workId?: string) {
 export default function SnsdViewer() {
   const { id } = useParams();
   const isArchiveViewer = new URLSearchParams(window.location.search).get("from") === "archive";
-  const paragraphRefs = useRef<Array<HTMLParagraphElement | null>>([]);
+  const paragraphRefs = useRef<Array<HTMLElement | null>>([]);
   const lastScrollY = useRef(window.scrollY);
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
+  const usesMarkdown = isArchiveViewer || work?.collection === "archive";
   const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
   const [content, setContent] = useState("");
   const [fontSize, setFontSize] = useState(() => Number(window.localStorage.getItem("snsd-reader-font-size")) || 17);
@@ -83,12 +135,12 @@ export default function SnsdViewer() {
     const query = submittedSearchQuery.trim().toLocaleLowerCase("ko");
     let globalIndex = 0;
 
-    return normalizedParagraphs.map(normalizedParagraph => {
+    return normalizedParagraphs.map((normalizedParagraph, paragraphIndex) => {
       if (!query) return [] as SearchRange[];
       const ranges: SearchRange[] = [];
       let start = normalizedParagraph.indexOf(query);
       while (start !== -1) {
-        ranges.push({ start, end: start + query.length, globalIndex });
+        ranges.push({ start, end: start + query.length, globalIndex, paragraphIndex });
         globalIndex += 1;
         start = normalizedParagraph.indexOf(query, start + query.length);
       }
@@ -393,8 +445,13 @@ export default function SnsdViewer() {
 
   useEffect(() => {
     if (!searchOpen || !searchMatchCount) return;
-    requestAnimationFrame(() => searchMatchRefs.current[activeSearchMatch]?.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }, [activeSearchMatch, searchMatchCount, searchOpen]);
+    const activeRange = searchRanges.flat().find(range => range.globalIndex === activeSearchMatch);
+    requestAnimationFrame(() => {
+      const match = searchMatchRefs.current[activeSearchMatch]
+        ?? (usesMarkdown && activeRange ? paragraphRefs.current[activeRange.paragraphIndex] : null);
+      match?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, [activeSearchMatch, searchMatchCount, searchOpen, searchRanges, usesMarkdown]);
 
   useEffect(() => {
     let frame = 0;
@@ -880,7 +937,22 @@ export default function SnsdViewer() {
               <button type="button" onClick={() => moveSeriesEntry(1)} disabled={seriesWorks[seriesWorks.length - 1]?.id === work?.id}>다음 ›</button>
             </nav>
           )}
-          {content && displayParagraphs.map((paragraph, index) => <p className={styles.paragraph} ref={element => { paragraphRefs.current[index] = element; }} key={index}>{renderParagraph(paragraph, index)}</p>)}
+          {content && displayParagraphs.map((paragraph, index) => usesMarkdown
+            ? (
+              <div className={styles.markdownParagraph} ref={element => { paragraphRefs.current[index] = element; }} key={index}>
+                <ReactMarkdown
+                  skipHtml
+                  remarkPlugins={[createSearchHighlightPlugin(paragraph, searchRanges[index] ?? [], activeSearchMatch)]}
+                  components={{
+                    a: ({ children, href, title }) => <a href={href} title={title} rel="noreferrer" target="_blank">{children}</a>,
+                    img: ({ alt }) => <span className={styles.markdownImagePlaceholder}>[이미지: {alt || "포함된 이미지"}]</span>,
+                  }}
+                >
+                  {paragraph}
+                </ReactMarkdown>
+              </div>
+            )
+            : <p className={styles.paragraph} ref={element => { paragraphRefs.current[index] = element; }} key={index}>{renderParagraph(paragraph, index)}</p>)}
         </article>}
       </main>
       {chaptersOpen && (
