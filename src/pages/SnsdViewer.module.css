@@ -56,9 +56,9 @@
 .markdownParagraph pre code { padding: 0; background: transparent; }
 .markdownParagraph a { color: inherit; text-decoration: underline; text-underline-offset: .15em; }
 .markdownImagePlaceholder { color: var(--viewer-muted); font-size: .9em; }
-.seriesNavigation { position: fixed; right: 12px; bottom: max(16px, env(safe-area-inset-bottom)); left: 12px; z-index: 12; display: flex; width: min(640px, calc(100% - 24px)); box-sizing: border-box; align-items: center; justify-content: space-between; gap: 12px; margin: 0 auto; padding: 11px 18px; border: 1px solid var(--viewer-border); border-radius: 999px; background: color-mix(in srgb, var(--viewer-surface) 92%, transparent); box-shadow: 0 6px 24px rgba(0,0,0,.14); backdrop-filter: blur(14px); color: var(--viewer-muted); font-size: 13px; transition: opacity .2s ease, transform .2s ease; }
+.seriesNavigation { position: fixed; right: 0; bottom: max(16px, env(safe-area-inset-bottom)); left: 0; z-index: 12; display: flex; width: min(420px, calc(100% - 48px)); box-sizing: border-box; align-items: center; justify-content: space-between; gap: 8px; margin: 0 auto; padding: 7px 12px; border: 1px solid var(--viewer-border); border-radius: 999px; background: color-mix(in srgb, var(--viewer-surface) 92%, transparent); box-shadow: 0 6px 24px rgba(0,0,0,.14); backdrop-filter: blur(14px); color: var(--viewer-muted); font-size: 12px; transition: opacity .2s ease, transform .2s ease; }
 .seriesNavigationHidden { pointer-events: none; opacity: 0; transform: translateY(12px); }
-.seriesNavigation button { padding: 4px 0; border: 0; background: transparent; color: var(--viewer-text); font: inherit; font-weight: 600; cursor: pointer; }
+.seriesNavigation button { padding: 3px 0; border: 0; background: transparent; color: var(--viewer-text); font: inherit; font-weight: 600; cursor: pointer; }
 .seriesNavigation button:disabled { color: var(--viewer-muted); cursor: default; opacity: .45; }
 .searchMatch { border-radius: 3px; background: rgba(255, 202, 58, .45); color: inherit; }
 .searchMatchActive { background: var(--viewer-text); color: var(--viewer-surface); }

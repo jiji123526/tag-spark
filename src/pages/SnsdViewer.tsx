@@ -20,6 +20,8 @@ type SearchRange = {
 type MarkdownNode = {
   type: string;
   value?: string;
+  url?: string;
+  title?: string | null;
   children?: MarkdownNode[];
   position?: { start: { offset?: number }; end: { offset?: number } };
   data?: { hName?: string; hProperties?: Record<string, unknown>; [key: string]: unknown };
@@ -28,6 +30,101 @@ type MarkdownNode = {
 const UNSAFE_POSTYPE_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript", "form", "button"]);
 const SAFE_POSTYPE_TAGS = new Set(["p", "strong", "em", "u", "s", "del", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "pre", "code", "sub", "sup"]);
 const POSTYPE_TAG_MAP: Record<string, string> = { b: "strong", i: "em" };
+
+function findPlainUrlMatches(value: string) {
+  const matches: Array<{ start: number; end: number; url: string }> = [];
+  for (const match of value.matchAll(/https?:\/\/[^\s<>"'`]+/giu)) {
+    const start = match.index ?? 0;
+    const rawUrl = match[0];
+    const url = rawUrl.replace(/[.,!?;:)\]}，。！？、」』】》〉]+$/u, "");
+    if (!url) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        matches.push({ start, end: start + url.length, url: parsed.href });
+      }
+    } catch { /* Leave malformed URLs as text. */ }
+  }
+  return matches;
+}
+
+function linkifyPlainHtmlText(root: HTMLElement) {
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (node.parentElement?.closest("a, code, pre, script, style")) continue;
+    textNodes.push(node as Text);
+  }
+  textNodes.forEach(textNode => {
+    const value = textNode.nodeValue ?? "";
+    const matches = findPlainUrlMatches(value);
+    if (!matches.length) return;
+    const fragment = root.ownerDocument.createDocumentFragment();
+    let cursor = 0;
+    matches.forEach(match => {
+      if (match.start > cursor) fragment.append(value.slice(cursor, match.start));
+      const anchor = root.ownerDocument.createElement("a");
+      anchor.href = match.url;
+      anchor.target = "_blank";
+      anchor.rel = "noreferrer noopener";
+      anchor.textContent = value.slice(match.start, match.end);
+      fragment.append(anchor);
+      cursor = match.end;
+    });
+    if (cursor < value.length) fragment.append(value.slice(cursor));
+    textNode.replaceWith(fragment);
+  });
+}
+
+function createPlainUrlLinkPlugin() {
+  return () => (tree: MarkdownNode) => {
+    const visit = (parent: MarkdownNode) => {
+      if (!parent.children || ["link", "linkReference", "inlineCode", "code"].includes(parent.type)) return;
+      const children: MarkdownNode[] = [];
+      parent.children.forEach(child => {
+        if (child.type !== "text" || typeof child.value !== "string") {
+          visit(child);
+          children.push(child);
+          return;
+        }
+        const matches = findPlainUrlMatches(child.value);
+        const baseOffset = child.position?.start.offset;
+        if (!matches.length || baseOffset === undefined) {
+          children.push(child);
+          return;
+        }
+        let cursor = 0;
+        const appendText = (start: number, end: number) => {
+          if (end <= start) return;
+          children.push({
+            ...child,
+            value: child.value!.slice(start, end),
+            position: { start: { offset: baseOffset + start }, end: { offset: baseOffset + end } },
+          });
+        };
+        matches.forEach(match => {
+          appendText(cursor, match.start);
+          children.push({
+            type: "link",
+            url: match.url,
+            title: null,
+            position: { start: { offset: baseOffset + match.start }, end: { offset: baseOffset + match.end } },
+            children: [{
+              type: "text",
+              value: child.value!.slice(match.start, match.end),
+              position: { start: { offset: baseOffset + match.start }, end: { offset: baseOffset + match.end } },
+            }],
+          });
+          cursor = match.end;
+        });
+        appendText(cursor, child.value.length);
+      });
+      parent.children = children;
+    };
+    visit(tree);
+  };
+}
 
 function postypeHtmlText(html: string) {
   return new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
@@ -48,6 +145,7 @@ function replacePostypeHtmlText(html: string, rules: NameReplacementRule[]) {
 
 function renderPostypeHtml(html: string, ranges: SearchRange[], activeSearchMatch: number) {
   const parsed = new DOMParser().parseFromString(html, "text/html");
+  linkifyPlainHtmlText(parsed.body);
   let textOffset = 0;
 
   const renderNode = (node: Node, key: string): ReactNode => {
@@ -1088,7 +1186,7 @@ export default function SnsdViewer() {
               <div className={styles.markdownParagraph} ref={element => { paragraphRefs.current[index] = element; }} key={index}>
                 <ReactMarkdown
                   skipHtml
-                  remarkPlugins={[createSearchHighlightPlugin(paragraph, searchRanges[index] ?? [], activeSearchMatch)]}
+                  remarkPlugins={[createPlainUrlLinkPlugin(), createSearchHighlightPlugin(paragraph, searchRanges[index] ?? [], activeSearchMatch)]}
                   components={{
                     a: ({ children, href, title }) => <a href={href} title={title} rel="noreferrer" target="_blank">{children}</a>,
                     img: ({ alt }) => <span className={styles.markdownImagePlaceholder}>[이미지: {alt || "포함된 이미지"}]</span>,
