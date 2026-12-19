@@ -1210,15 +1210,30 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 <div className={styles.seriesSearchRow}>
                   <input
                     value={seriesChoice && seriesChoice !== "new" ? series.find(item => String(item.id) === seriesChoice)?.title ?? seriesQuery : seriesQuery}
-                    onChange={event => { setSeriesQuery(event.target.value); setSeriesChoice(""); }}
+                    onChange={event => {
+                      seriesSelectionRequestRef.current += 1;
+                      setSeriesSelectionLoading(false);
+                      setSeriesQuery(event.target.value);
+                      setSeriesChoice("");
+                    }}
                     placeholder="시리즈 검색 (선택)"
                     aria-label="시리즈 검색"
                     aria-autocomplete="list"
                   />
-                  {seriesChoice && <button className={styles.seriesClearButton} type="button" onClick={() => { setSeriesChoice(""); setSeriesQuery(""); }} aria-label="시리즈 선택 해제">×</button>}
+                  {seriesChoice && <button className={styles.seriesClearButton} type="button" onClick={() => {
+                    seriesSelectionRequestRef.current += 1;
+                    setSeriesSelectionLoading(false);
+                    setSeriesChoice("");
+                    setSeriesQuery("");
+                  }} aria-label="시리즈 선택 해제">×</button>}
                 </div>
                 {!seriesChoice && (
-                  <button className={styles.newSeriesButton} type="button" onClick={() => { setSeriesChoice("new"); setSeriesQuery(""); }}>
+                  <button className={styles.newSeriesButton} type="button" onClick={() => {
+                    seriesSelectionRequestRef.current += 1;
+                    setSeriesSelectionLoading(false);
+                    setSeriesChoice("new");
+                    setSeriesQuery("");
+                  }}>
                     + 새 시리즈 만들기
                   </button>
                 )}
