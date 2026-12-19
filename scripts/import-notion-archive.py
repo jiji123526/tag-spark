@@ -21,7 +21,7 @@ METADATA_RE = re.compile(r"^(CP|Author|완|그룹):")
 
 def request_json(url, method="GET", payload=None, headers=None):
     body = None
-    request_headers = dict(headers or {})
+    request_headers = {"User-Agent": "TagSpark-Archive-Importer/1.0", **(headers or {})}
     if payload is not None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         request_headers["Content-Type"] = "application/json"
@@ -74,7 +74,7 @@ def create_work(api, work, created_by, dry_run=False):
     request = urllib.request.Request(
         f"{api}/api/works",
         data=body,
-        headers={"Content-Type": content_type},
+        headers={"Content-Type": content_type, "User-Agent": "TagSpark-Archive-Importer/1.0"},
         method="POST",
     )
     try:
