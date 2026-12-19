@@ -28,6 +28,7 @@ const TEXT_ENCODINGS = ["utf-8", "utf-16le", "utf-16be", "euc-kr"] as const;
 
 type SelectedTextFile = { file: File; content: string; encodingIndex: number; failed: boolean };
 type SnsdCardWork = SnsdWork & { display_title?: string; series_work_count?: number };
+type ArchiveSeries = { id: number; title: string; author: string; group_name: string; pairing: string; work_count: number };
 
 function decodeText(bytes: Uint8Array, encodingIndex: number) {
   return new TextDecoder(TEXT_ENCODINGS[encodingIndex], { fatal: true }).decode(bytes).replace(/^\uFEFF/, "").trim();
@@ -286,7 +287,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   const [sourcePosts, setSourcePosts] = useState<Array<{ url: string; title: string }>>([]);
   const [seriesImportProgress, setSeriesImportProgress] = useState("");
   const archiveEditorRef = useRef<HTMLDivElement>(null);
-  const [series, setSeries] = useState<Array<{ id: number; title: string; work_count: number }>>([]);
+  const [series, setSeries] = useState<ArchiveSeries[]>([]);
   const [seriesChoice, setSeriesChoice] = useState("");
   const [seriesQuery, setSeriesQuery] = useState("");
   const [seriesSelectionLoading, setSeriesSelectionLoading] = useState(false);
@@ -488,7 +489,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       fetch(snsdApiUrl(`/api/series?q=${encodeURIComponent(seriesQuery.trim())}&limit=20`), { signal: controller.signal })
         .then(async response => {
           if (!response.ok) throw new Error(await readApiError(response));
-          setSeries(await response.json() as Array<{ id: number; title: string; work_count: number }>);
+          setSeries(await response.json() as ArchiveSeries[]);
         })
         .catch(requestError => {
           if (requestError?.name !== "AbortError") setSeries([]);
@@ -505,11 +506,14 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     setSearchQuery("");
   };
 
-  const selectArchiveSeries = async (item: { id: number; title: string }) => {
+  const selectArchiveSeries = async (item: ArchiveSeries) => {
     const requestId = ++seriesSelectionRequestRef.current;
     setSeriesChoice(String(item.id));
     setSeriesQuery(item.title);
     setTitle(item.title);
+    setAuthor(item.author ?? "");
+    setGroupName(item.group_name ?? "");
+    setPairing(item.pairing ?? "");
     setSeriesSelectionLoading(true);
     setError("");
     try {
@@ -731,7 +735,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         if (importingWholeSeries) {
           const prepareResponse = await fetch(snsdApiUrl("/api/postype/import-series"), {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: sourceUrl, title, createdBy: getSnsdUserId() }),
+            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, createdBy: getSnsdUserId() }),
           });
           if (!prepareResponse.ok) throw new Error(await readApiError(prepareResponse));
           seriesId = (await prepareResponse.json() as { seriesId: number }).seriesId;
@@ -771,7 +775,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
             if (!newSeriesTitle.trim()) throw new Error("새 시리즈 이름을 입력해주세요.");
             const seriesResponse = await fetch(snsdApiUrl("/api/series"), {
               method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ title: newSeriesTitle.trim(), createdBy: getSnsdUserId() }),
+              body: JSON.stringify({ title: newSeriesTitle.trim(), author, groupName, pairing, createdBy: getSnsdUserId() }),
             });
             if (!seriesResponse.ok) throw new Error(await readApiError(seriesResponse));
             seriesId = (await seriesResponse.json() as { id: number }).id;
@@ -801,7 +805,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           const seriesResponse = await fetch(snsdApiUrl("/api/series"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: newSeriesTitle.trim(), createdBy: getSnsdUserId() }),
+            body: JSON.stringify({ title: newSeriesTitle.trim(), author, groupName, pairing, createdBy: getSnsdUserId() }),
           });
           if (!seriesResponse.ok) throw new Error(await readApiError(seriesResponse));
           selectedSeriesId = (await seriesResponse.json() as { id: number }).id;
@@ -1189,14 +1193,14 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           </button>
           {composeOpen && (isArchive ? (
             <form className={styles.form} onSubmit={handleSubmit}>
-              <input value={title} onChange={event => setTitle(event.target.value)} placeholder="제목 *" maxLength={120} />
-              <input value={author} onChange={event => setAuthor(event.target.value)} placeholder="작가 (선택)" maxLength={80} />
-              <input value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="그룹명 *" maxLength={80} />
-              <input value={pairing} onChange={event => setPairing(event.target.value)} placeholder="씨피 *" maxLength={80} />
               <div className={styles.archiveInputMode} role="group" aria-label="본문 입력 방식">
                 <button type="button" className={archiveInputMode === "manual" ? styles.archiveInputModeSelected : ""} onClick={() => setArchiveInputMode("manual")}>직접 입력</button>
                 <button type="button" className={archiveInputMode === "link" ? styles.archiveInputModeSelected : ""} onClick={() => setArchiveInputMode("link")}>포스타입 링크에서 가져오기</button>
               </div>
+              <input value={title} onChange={event => setTitle(event.target.value)} placeholder="제목 *" maxLength={120} />
+              <input value={author} onChange={event => setAuthor(event.target.value)} placeholder="작가 (선택)" maxLength={80} />
+              <input value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="그룹명 *" maxLength={80} />
+              <input value={pairing} onChange={event => setPairing(event.target.value)} placeholder="씨피 *" maxLength={80} />
               {archiveInputMode === "link" && <div className={styles.sourceImport}>
                 <div className={styles.sourceImportRow}>
                   <input value={sourceUrl} onChange={event => { setSourceUrl(event.target.value); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setArchiveText(""); setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setSeriesImportProgress(""); }} placeholder="포스타입 작품 또는 시리즈 링크" aria-label="포스타입 원본 링크" />
@@ -1241,7 +1245,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   <div className={styles.seriesResults} role="listbox" aria-label="시리즈 검색 결과">
                     {series.map(item => (
                       <button type="button" role="option" key={item.id} onClick={() => void selectArchiveSeries(item)}>
-                        <span>{item.title}</span><small>{item.work_count}편</small>
+                        <span>{item.title}</span><small>{[item.author, item.group_name, item.pairing, `${item.work_count}편`].filter(Boolean).join(" · ")}</small>
                       </button>
                     ))}
                     {!series.length && <span className={styles.seriesNoResult}>일치하는 시리즈가 없습니다.</span>}

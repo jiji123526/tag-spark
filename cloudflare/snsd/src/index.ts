@@ -7,8 +7,11 @@ interface Env {
   ALLOWED_ORIGIN: string;
   SNSD_MAINTENANCE_TOKEN?: string;
   BROWSER: {
-    script(code: string, options: { library: "playwright"; timeout: number; keepAlive: number }): Promise<Response>;
-    closeSession(sessionId: string): Promise<unknown>;
+    quickAction(action: "content", options: {
+      url: string;
+      gotoOptions?: { waitUntil?: "networkidle2"; timeout?: number };
+      actionTimeout?: number;
+    }): Promise<Response>;
   };
 }
 
@@ -260,57 +263,35 @@ async function fetchPostype(url: string | URL, init: RequestInit = {}) {
 }
 
 async function fetchRenderedPostypePage(url: string | URL, env: Env) {
-  const targetUrl = String(url);
-  const code = `async ({ page }) => {
-    const targetUrl = ${JSON.stringify(targetUrl)};
-    let popupCount = 0;
-    const popupClosures = [];
-    const closePopup = popup => {
-      popupCount += 1;
-      popupClosures.push(popup.close().catch(() => {}));
-    };
-    page.on("popup", closePopup);
-    let html = "";
-    let finalUrl = targetUrl;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const popupsBeforeNavigation = popupCount;
-      let navigationError = null;
-      try {
-        await page.goto(targetUrl, { waitUntil: "networkidle2", timeout: 35000 });
-      } catch (error) {
-        navigationError = String(error);
-      }
-      await page.waitForTimeout(800);
-      await Promise.all(popupClosures.splice(0));
-      const shouldRetry = attempt === 0 && (popupCount > popupsBeforeNavigation || navigationError);
-      if (shouldRetry) continue;
-      if (navigationError) throw new Error(navigationError);
-      html = await page.content();
-      finalUrl = page.url();
-      break;
-    }
-    page.off("popup", closePopup);
-    return { html, finalUrl, closedAdWindows: popupCount };
-  }`;
-  const response = await env.BROWSER.script(code, { library: "playwright", timeout: 80_000, keepAlive: 90_000 });
-  const sessionId = response.headers.get("cf-browser-session-id");
+  const response = await env.BROWSER.quickAction("content", {
+    url: String(url),
+    gotoOptions: { waitUntil: "networkidle2", timeout: 45_000 },
+    actionTimeout: 55_000,
+  });
+  if (!response.ok) throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status}) 잠시 후 다시 시도해주세요.`);
+
+  const raw = await readPostypeText(response, 20 * 1024 * 1024, 55_000);
+  let html = raw;
+  let finalUrl = response.url || String(url);
+  let result: {
+    success?: boolean;
+    result?: string;
+    errors?: Array<{ message?: string }>;
+    meta?: { finalUrl?: string; status?: number };
+  } | undefined;
   try {
-    if (!response.ok) throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status})`);
-    const raw = await readPostypeText(response, 20 * 1024 * 1024, 10_000);
-    const result = JSON.parse(raw) as {
-      success?: boolean;
-      result?: string | { html?: string; finalUrl?: string; closedAdWindows?: number };
-      errors?: Array<{ message?: string }>;
-    };
-    if (result.success === false) throw new Error(result.errors?.[0]?.message || "브라우저가 원문 페이지를 읽지 못했습니다.");
-    const rendered = result.result;
-    const html = typeof rendered === "string" ? rendered : rendered?.html ?? "";
-    const finalUrl = typeof rendered === "object" && rendered?.finalUrl ? rendered.finalUrl : targetUrl;
-    if (!/<html\b/i.test(html)) throw new Error("브라우저가 원문 HTML을 반환하지 않았습니다.");
-    return { html, finalUrl };
-  } finally {
-    if (sessionId) await env.BROWSER.closeSession(sessionId).catch(() => {});
+    result = JSON.parse(raw);
+  } catch { /* Some Browser Run versions return the rendered HTML directly. */ }
+  if (result) {
+    if (result.success === false) throw new Error(result.errors?.[0]?.message || "브라우저가 원문 페이지를 읽지 못했습니다. 잠시 후 다시 시도해주세요.");
+    if (typeof result.result === "string") {
+      html = result.result;
+      finalUrl = result.meta?.finalUrl || finalUrl;
+      if (result.meta?.status && result.meta.status >= 400) throw new Error(`원문 페이지에 접근할 수 없습니다. (${result.meta.status}) 잠시 후 다시 시도해주세요.`);
+    }
   }
+  if (!/<html\b/i.test(html)) throw new Error("원문 페이지를 불러오지 못했어요. 잠시 후 다시 시도해주세요.");
+  return { html, finalUrl };
 }
 
 async function readPostypeText(response: Response, maxBytes = 12 * 1024 * 1024, timeoutMs = 12_000) {
@@ -439,8 +420,11 @@ async function previewPostype(request: Request, env: Env) {
 }
 
 async function importPostypeSeries(request: Request, env: Env) {
-  const body = await request.json<{ url?: string; title?: string; createdBy?: string; seriesId?: number }>();
+  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; createdBy?: string; seriesId?: number }>();
   const title = body.title?.trim().slice(0, 120) ?? "";
+  const author = body.author?.trim().slice(0, 80) ?? "";
+  const groupName = body.groupName?.trim().slice(0, 80) ?? "";
+  const pairing = body.pairing?.trim().slice(0, 80) ?? "";
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
   let sourceUrl: string;
   try {
@@ -465,11 +449,14 @@ async function importPostypeSeries(request: Request, env: Env) {
     if (selected.source_url && selected.source_url !== sourceUrl) return json(request, env, { error: "이 시리즈에는 이미 다른 원본 시리즈가 연결되어 있습니다." }, 409);
     await env.tagspark_snsd.prepare("UPDATE archive_series SET source_url = ? WHERE id = ? AND (source_url IS NULL OR source_url = ?)")
       .bind(sourceUrl, selected.id, sourceUrl).run();
+    await fillArchiveSeriesIdentity(env, selected.id, { author, groupName, pairing });
     return json(request, env, { seriesId: selected.id, title: selected.title, alreadyExists: true });
   }
   try {
-    const result = await env.tagspark_snsd.prepare("INSERT INTO archive_series (title, description, created_by, source_url) VALUES (?, '', ?, ?)")
-      .bind(title, createdBy, sourceUrl).run();
+    const result = await env.tagspark_snsd.prepare(`
+      INSERT INTO archive_series (title, description, created_by, source_url, author, group_name, pairing)
+      VALUES (?, '', ?, ?, ?, ?, ?)
+    `).bind(title, createdBy, sourceUrl, author, groupName, pairing).run();
     return json(request, env, { seriesId: result.meta.last_row_id, title, alreadyExists: false }, 201);
   } catch (error) {
     const raced = await env.tagspark_snsd.prepare("SELECT id, title, created_by FROM archive_series WHERE source_url = ? LIMIT 1").bind(sourceUrl).first<{ id: number; title: string; created_by: string }>();
@@ -519,21 +506,22 @@ async function importPostypePost(request: Request, env: Env) {
   const reason = body.reason?.trim().slice(0, 1000) ?? "";
   if (!groupName || !pairing) return json(request, env, { error: "그룹명과 씨피를 입력하거나 원문 태그를 확인해주세요." }, 400);
 
-  const seriesId = Number(body.seriesId) || null;
+  let seriesId = Number(body.seriesId) || null;
   let seriesOrder = Number(body.seriesOrder) || null;
   if (seriesId) {
     const series = await env.tagspark_snsd.prepare("SELECT id, created_by FROM archive_series WHERE id = ?").bind(seriesId).first<{ id: number; created_by: string }>();
     if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
     if (series.created_by !== createdBy) return json(request, env, { error: "시리즈 작성자만 회차를 추가할 수 있습니다." }, 403);
-    if (!seriesOrder) {
-      const last = await env.tagspark_snsd.prepare("SELECT COALESCE(MAX(series_order), 0) + 1 AS next_order FROM works WHERE series_id = ?").bind(seriesId).first<{ next_order: number }>();
-      seriesOrder = last?.next_order ?? 1;
-    }
+    await fillArchiveSeriesIdentity(env, seriesId, { author, groupName, pairing });
   }
 
   const objectKey = `works/${crypto.randomUUID()}.txt`;
   await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${title}.txt`, sourceEncoding: "utf-8" } });
   try {
+    if (!seriesId) {
+      seriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
+    }
+    if (!seriesOrder) seriesOrder = await nextArchiveSeriesOrder(env, seriesId);
     const result = await env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, ?, ?)
@@ -557,6 +545,39 @@ function downloadFilename(work: { title: string; author: string; pairing: string
   const title = safePart(work.title.replace(/\.txt$/i, ""), 120) || "제목 없음";
   const author = safePart(work.author, 80) || "작가 미상";
   return `[${pairing}] ${title} w.${author}.txt`;
+}
+
+type ArchiveSeriesIdentity = { title: string; author: string; groupName: string; pairing: string; createdBy: string };
+
+async function findOrCreateArchiveSeries(env: Env, identity: ArchiveSeriesIdentity) {
+  const existing = await env.tagspark_snsd.prepare(`
+    SELECT id FROM archive_series
+    WHERE title = ? AND author = ? AND group_name = ? AND pairing = ?
+    ORDER BY id ASC LIMIT 1
+  `).bind(identity.title, identity.author, identity.groupName, identity.pairing).first<{ id: number }>();
+  if (existing) return existing.id;
+
+  const result = await env.tagspark_snsd.prepare(`
+    INSERT INTO archive_series (title, description, created_by, author, group_name, pairing)
+    VALUES (?, '', ?, ?, ?, ?)
+  `).bind(identity.title, identity.createdBy, identity.author, identity.groupName, identity.pairing).run();
+  return Number(result.meta.last_row_id);
+}
+
+async function fillArchiveSeriesIdentity(env: Env, seriesId: number, identity: Pick<ArchiveSeriesIdentity, "author" | "groupName" | "pairing">) {
+  await env.tagspark_snsd.prepare(`
+    UPDATE archive_series
+    SET author = CASE WHEN author = '' THEN ? ELSE author END,
+        group_name = CASE WHEN group_name = '' THEN ? ELSE group_name END,
+        pairing = CASE WHEN pairing = '' THEN ? ELSE pairing END
+    WHERE id = ?
+  `).bind(identity.author, identity.groupName, identity.pairing, seriesId).run();
+}
+
+async function nextArchiveSeriesOrder(env: Env, seriesId: number) {
+  const last = await env.tagspark_snsd.prepare("SELECT COALESCE(MAX(series_order), 0) + 1 AS next_order FROM works WHERE series_id = ?")
+    .bind(seriesId).first<{ next_order: number }>();
+  return last?.next_order ?? 1;
 }
 
 async function listWorks(request: Request, env: Env, url: URL) {
@@ -633,14 +654,11 @@ async function createWork(request: Request, env: Env) {
   if (seriesOrderValue && (!Number.isInteger(requestedSeriesOrder) || requestedSeriesOrder! < 1)) {
     return json(request, env, { error: "회차는 1 이상의 숫자여야 합니다." }, 400);
   }
-  let seriesOrder = requestedSeriesOrder;
+  const seriesOrder = requestedSeriesOrder;
   if (collection === "archive" && seriesId) {
     const series = await env.tagspark_snsd.prepare("SELECT id FROM archive_series WHERE id = ?").bind(seriesId).first();
     if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
-    if (seriesOrder === null) {
-      const last = await env.tagspark_snsd.prepare("SELECT COALESCE(MAX(series_order), 0) + 1 AS next_order FROM works WHERE series_id = ?").bind(seriesId).first<{ next_order: number }>();
-      seriesOrder = last?.next_order ?? 1;
-    }
+    await fillArchiveSeriesIdentity(env, seriesId, { author, groupName, pairing });
   }
   if (!file.name.toLowerCase().endsWith(".txt") || (file.type && !file.type.startsWith("text/plain"))) {
     return json(request, env, { error: "TXT 파일만 업로드할 수 있습니다." }, 400);
@@ -667,10 +685,16 @@ async function createWork(request: Request, env: Env) {
   });
 
   try {
+    let archiveSeriesId = collection === "archive" ? seriesId : null;
+    let archiveSeriesOrder = collection === "archive" ? seriesOrder : null;
+    if (collection === "archive" && !archiveSeriesId) {
+      archiveSeriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
+    }
+    if (archiveSeriesId && archiveSeriesOrder === null) archiveSeriesOrder = await nextArchiveSeriesOrder(env, archiveSeriesId);
     const result = await env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, collection === "archive" ? seriesId : null, collection === "archive" ? seriesOrder : null, collection === "archive" ? sourceUrl : null).run();
+    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, archiveSeriesId, archiveSeriesOrder, collection === "archive" ? sourceUrl : null).run();
     return json(request, env, { id: result.meta.last_row_id }, 201);
   } catch (error) {
     await env.FILES.delete(objectKey);
@@ -684,11 +708,11 @@ async function listArchiveSeries(request: Request, env: Env) {
   const limitValue = Number(url.searchParams.get("limit"));
   const limit = Number.isInteger(limitValue) && limitValue > 0 ? Math.min(limitValue, 1000) : 20;
   const result = await env.tagspark_snsd.prepare(`
-    SELECT s.id, s.title, COUNT(w.id) AS work_count
+    SELECT s.id, s.title, s.author, s.group_name, s.pairing, COUNT(w.id) AS work_count
     FROM archive_series s
     LEFT JOIN works w ON w.series_id = s.id
     ${query ? "WHERE s.title LIKE ?" : ""}
-    GROUP BY s.id, s.title
+    GROUP BY s.id, s.title, s.author, s.group_name, s.pairing
     ORDER BY s.created_at DESC, s.id DESC
     LIMIT ?
   `).bind(...(query ? [`%${query}%`, limit] : [limit])).all();
@@ -696,15 +720,18 @@ async function listArchiveSeries(request: Request, env: Env) {
 }
 
 async function createArchiveSeries(request: Request, env: Env) {
-  const body = await request.json<{ title?: string; description?: string; createdBy?: string }>();
+  const body = await request.json<{ title?: string; description?: string; author?: string; groupName?: string; pairing?: string; createdBy?: string }>();
   const title = body.title?.trim().slice(0, 120) ?? "";
   const description = body.description?.trim().slice(0, 1000) ?? "";
+  const author = body.author?.trim().slice(0, 80) ?? "";
+  const groupName = body.groupName?.trim().slice(0, 80) ?? "";
+  const pairing = body.pairing?.trim().slice(0, 80) ?? "";
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
   if (!title || !createdBy) return json(request, env, { error: "시리즈 이름을 입력해주세요." }, 400);
   const result = await env.tagspark_snsd.prepare(`
-    INSERT INTO archive_series (title, description, created_by)
-    VALUES (?, ?, ?)
-  `).bind(title, description, createdBy).run();
+    INSERT INTO archive_series (title, description, created_by, author, group_name, pairing)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).bind(title, description, createdBy, author, groupName, pairing).run();
   return json(request, env, { id: result.meta.last_row_id, title, description }, 201);
 }
 
@@ -715,13 +742,14 @@ async function assignWorkToSeries(request: Request, env: Env, workId: number, se
   if (!createdBy || !Number.isInteger(seriesOrder) || seriesOrder < 1) {
     return json(request, env, { error: "작성자와 올바른 회차가 필요합니다." }, 400);
   }
-  const work = await env.tagspark_snsd.prepare("SELECT created_by, collection FROM works WHERE id = ?")
-    .bind(workId).first<{ created_by: string; collection: string }>();
+  const work = await env.tagspark_snsd.prepare("SELECT created_by, collection, author, group_name, pairing FROM works WHERE id = ?")
+    .bind(workId).first<{ created_by: string; collection: string; author: string; group_name: string | null; pairing: string }>();
   if (!work) return json(request, env, { error: "작품을 찾을 수 없습니다." }, 404);
   if (work.collection !== "archive") return json(request, env, { error: "Archive 작품만 시리즈에 넣을 수 있습니다." }, 400);
   if (work.created_by !== createdBy) return json(request, env, { error: "작성자만 시리즈를 변경할 수 있습니다." }, 403);
   const series = await env.tagspark_snsd.prepare("SELECT id FROM archive_series WHERE id = ?").bind(seriesId).first();
   if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
+  await fillArchiveSeriesIdentity(env, seriesId, { author: work.author, groupName: work.group_name ?? "", pairing: work.pairing });
   await env.tagspark_snsd.prepare("UPDATE works SET series_id = ?, series_order = ? WHERE id = ?")
     .bind(seriesId, seriesOrder, workId).run();
   return json(request, env, { success: true });
