@@ -1,5 +1,5 @@
 import iconv from "iconv-lite";
-import { launch, type BrowserContextOptions, type BrowserWorker } from "@cloudflare/playwright";
+import { acquire, connect, type BrowserContext, type BrowserContextOptions, type BrowserWorker } from "@cloudflare/playwright";
 import { countSnsdChapters } from "../../../src/lib/snsd-chapters";
 
 interface Env {
@@ -13,6 +13,13 @@ interface Env {
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const POSTYPE_AUTH_STATE_KEY = "postype-state";
+const POSTYPE_BROWSER_SESSION_KEY = "postype-browser-session";
+const POSTYPE_BROWSER_SESSION_TTL_SECONDS = 90;
+const POSTYPE_BROWSER_KEEP_ALIVE_MS = 120_000;
+const POSTYPE_PREVIEW_CACHE_TTL_SECONDS = 300;
+
+let postypeBrowserSessionId = "";
+let postypeBrowserSessionPromise: Promise<string> | null = null;
 
 type PostypeStorageState = Exclude<NonNullable<BrowserContextOptions["storageState"]>, string>;
 
@@ -341,12 +348,55 @@ async function fetchPostype(url: string | URL, init: RequestInit = {}) {
   throw lastError instanceof Error ? lastError : new Error("포스타입 응답이 지연되고 있습니다.");
 }
 
+async function acquirePostypeBrowserSession(env: Env) {
+  if (!postypeBrowserSessionPromise) {
+    postypeBrowserSessionPromise = (async () => {
+      const { sessionId } = await acquire(env.BROWSER, { keep_alive: POSTYPE_BROWSER_KEEP_ALIVE_MS });
+      postypeBrowserSessionId = sessionId;
+      await env.POSTYPE_AUTH_STATE.put(POSTYPE_BROWSER_SESSION_KEY, sessionId, { expirationTtl: POSTYPE_BROWSER_SESSION_TTL_SECONDS });
+      return sessionId;
+    })().finally(() => {
+      postypeBrowserSessionPromise = null;
+    });
+  }
+  return postypeBrowserSessionPromise;
+}
+
+async function connectPostypeBrowser(env: Env) {
+  const cachedSessionId = postypeBrowserSessionId || await env.POSTYPE_AUTH_STATE.get(POSTYPE_BROWSER_SESSION_KEY);
+  if (cachedSessionId) {
+    try {
+      const browser = await connect(env.BROWSER, cachedSessionId);
+      postypeBrowserSessionId = cachedSessionId;
+      await env.POSTYPE_AUTH_STATE.put(POSTYPE_BROWSER_SESSION_KEY, cachedSessionId, { expirationTtl: POSTYPE_BROWSER_SESSION_TTL_SECONDS });
+      return browser;
+    } catch {
+      if (postypeBrowserSessionId === cachedSessionId) postypeBrowserSessionId = "";
+      await env.POSTYPE_AUTH_STATE.delete(POSTYPE_BROWSER_SESSION_KEY);
+    }
+  }
+
+  const sessionId = await acquirePostypeBrowserSession(env);
+  try {
+    return await connect(env.BROWSER, sessionId);
+  } catch (error) {
+    if (postypeBrowserSessionId === sessionId) postypeBrowserSessionId = "";
+    await env.POSTYPE_AUTH_STATE.delete(POSTYPE_BROWSER_SESSION_KEY);
+    throw error;
+  }
+}
+
 async function fetchRenderedPostypePage(url: string | URL, env: Env) {
   const storageState = await loadPostypeStorageState(env);
-  const browser = await launch(env.BROWSER);
+  const browser = await connectPostypeBrowser(env);
+  let context: BrowserContext | null = null;
   try {
-    const context = await browser.newContext({ storageState });
+    context = await browser.newContext({ storageState });
     const page = await context.newPage();
+    await page.route("**/*", route => {
+      const resourceType = route.request().resourceType();
+      return ["image", "font", "media"].includes(resourceType) ? route.abort() : route.continue();
+    });
     const response = await page.goto(String(url), { waitUntil: "domcontentloaded", timeout: 45_000 });
     if (response && response.status() >= 400) {
       throw new Error(`브라우저로 원문 페이지를 불러오지 못했습니다. (${response.status()}) 잠시 후 다시 시도해주세요.`);
@@ -360,10 +410,13 @@ async function fetchRenderedPostypePage(url: string | URL, env: Env) {
     const finalUrl = page.url();
     if (!/<html\b/i.test(html)) throw new Error("원문 페이지를 불러오지 못했어요. 잠시 후 다시 시도해주세요.");
 
-    const updatedState = await context.storageState({ indexedDB: true });
-    await env.POSTYPE_AUTH_STATE.put(POSTYPE_AUTH_STATE_KEY, JSON.stringify(filterPostypeStorageState(updatedState)));
+    const updatedState = filterPostypeStorageState(await context.storageState({ indexedDB: true }));
+    if (JSON.stringify(updatedState) !== JSON.stringify(storageState)) {
+      await env.POSTYPE_AUTH_STATE.put(POSTYPE_AUTH_STATE_KEY, JSON.stringify(updatedState));
+    }
     return { html, finalUrl };
   } finally {
+    if (context) await context.close().catch(() => {});
     await browser.close();
   }
 }
@@ -459,11 +512,21 @@ async function previewPostype(request: Request, env: Env) {
   } catch {
     return json(request, env, { error: "포스타입 작품 또는 시리즈 링크를 입력해주세요." }, 400);
   }
+  const canonicalUrl = canonicalPostypeUrl(source.toString());
+  const cacheKey = `postype-preview:${source.pathname}`;
+  const cachedPreview = await env.POSTYPE_AUTH_STATE.get(cacheKey);
+  if (cachedPreview) {
+    try {
+      return json(request, env, JSON.parse(cachedPreview));
+    } catch {
+      await env.POSTYPE_AUTH_STATE.delete(cacheKey);
+    }
+  }
 
   let html: string;
   let finalUrl: string;
   try {
-    ({ html, finalUrl } = await fetchRenderedPostypePage(canonicalPostypeUrl(source.toString()), env));
+    ({ html, finalUrl } = await fetchRenderedPostypePage(canonicalUrl, env));
   } catch (error) {
     return json(request, env, { error: error instanceof Error ? error.message : "브라우저로 원문 페이지를 불러오지 못했습니다." }, 502);
   }
@@ -487,20 +550,24 @@ async function previewPostype(request: Request, env: Env) {
 
     const tags = [...new Set([...extractPostypeTags(html), ...extractPostypeChannelTags(html, username)])];
     const inferred = inferArchiveFields(tags);
-    return json(request, env, {
+    const preview = {
       kind: "series",
       title: seriesTitle,
       author: getPostypeSeriesAuthor(html) || getPostypeAuthor(html) || username,
       tags,
       ...inferred,
       posts,
-    });
+    };
+    await env.POSTYPE_AUTH_STATE.put(cacheKey, JSON.stringify(preview), { expirationTtl: POSTYPE_PREVIEW_CACHE_TTL_SECONDS });
+    return json(request, env, preview);
   }
 
   const title = getPostypeTitle(html);
   const tags = extractPostypeTags(html);
   const inferred = inferArchiveFields(tags);
-  return json(request, env, { kind: "post", title, author: getPostypeAuthor(html) || getPostypeMeta(html, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "", tags, ...inferred, sourceUrl: canonicalPostypeUrl(finalUrl) });
+  const preview = { kind: "post", title, author: getPostypeAuthor(html) || getPostypeMeta(html, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "", tags, ...inferred, sourceUrl: canonicalPostypeUrl(finalUrl) };
+  await env.POSTYPE_AUTH_STATE.put(cacheKey, JSON.stringify(preview), { expirationTtl: POSTYPE_PREVIEW_CACHE_TTL_SECONDS });
+  return json(request, env, preview);
 }
 
 async function importPostypeSeries(request: Request, env: Env) {
