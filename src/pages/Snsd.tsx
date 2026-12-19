@@ -603,6 +603,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   };
 
   const previewPostypeLink = async (link = sourceUrl) => {
+    seriesSelectionRequestRef.current += 1;
+    setSeriesSelectionLoading(false);
     setImportingSource(true);
     setError("");
     try {
@@ -1246,6 +1248,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 <div className={styles.seriesSearchRow}>
                   <input
                     value={seriesChoice && seriesChoice !== "new" ? series.find(item => String(item.id) === seriesChoice)?.title ?? seriesQuery : seriesQuery}
+                    disabled={importingSource}
                     onChange={event => {
                       seriesSelectionRequestRef.current += 1;
                       setSeriesSelectionLoading(false);
@@ -1256,7 +1259,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                     aria-label="시리즈 검색"
                     aria-autocomplete="list"
                   />
-                  {seriesChoice && <button className={styles.seriesClearButton} type="button" onClick={() => {
+                  {seriesChoice && <button className={styles.seriesClearButton} type="button" disabled={importingSource} onClick={() => {
                     seriesSelectionRequestRef.current += 1;
                     setSeriesSelectionLoading(false);
                     setSeriesChoice("");
@@ -1264,7 +1267,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   }} aria-label="시리즈 선택 해제">×</button>}
                 </div>
                 {!seriesChoice && (
-                  <button className={styles.newSeriesButton} type="button" onClick={() => {
+                  <button className={styles.newSeriesButton} type="button" disabled={importingSource} onClick={() => {
                     seriesSelectionRequestRef.current += 1;
                     setSeriesSelectionLoading(false);
                     setSeriesChoice("new");
@@ -1273,7 +1276,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                     + 새 시리즈 만들기
                   </button>
                 )}
-                {!seriesChoice && seriesQuery.trim() && (
+                {!importingSource && !seriesChoice && seriesQuery.trim() && (
                   <div className={styles.seriesResults} role="listbox" aria-label="시리즈 검색 결과">
                     {series.map(item => (
                       <button type="button" role="option" key={item.id} onClick={() => void selectArchiveSeries(item)}>
@@ -1291,7 +1294,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
               {archiveInputMode === "manual" && <div className={styles.textCounter}>{new TextEncoder().encode(archiveText).byteLength.toLocaleString()} / 5MB</div>}
               <textarea value={reason} onChange={event => setReason(event.target.value)} placeholder="설명 (선택)" rows={3} maxLength={1000} />
               {error && <p className={styles.error} role="alert">{error}</p>}
-              <button className={styles.submitButton} disabled={submitting || seriesSelectionLoading} type="submit">{seriesSelectionLoading ? "시리즈 정보 불러오는 중…" : submitting ? (sourceIsSeries ? `회차 가져오는 중${seriesImportProgress ? ` · ${seriesImportProgress}` : "…"}` : "저장 중…") : (sourceIsSeries ? "시리즈 전체 저장" : "저장")}</button>
+              <button className={styles.submitButton} disabled={submitting || seriesSelectionLoading || importingSource} type="submit">{importingSource ? "가져오는 중…" : seriesSelectionLoading ? "시리즈 정보 불러오는 중…" : submitting ? (sourceIsSeries ? `회차 가져오는 중${seriesImportProgress ? ` · ${seriesImportProgress}` : "…"}` : "저장 중…") : (sourceIsSeries ? "시리즈 전체 저장" : "저장")}</button>
             </form>
           ) : (
             <form className={styles.form} onSubmit={handleSubmit}>

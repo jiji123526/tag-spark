@@ -657,7 +657,11 @@ async function importPostypePost(request: Request, env: Env) {
   const reason = body.reason?.trim().slice(0, 1000) ?? "";
   if (!groupName || !pairing) return json(request, env, { error: "그룹명과 씨피를 입력하거나 원문 태그를 확인해주세요." }, 400);
 
-  let seriesId = Number(body.seriesId) || null;
+  const requestedSeriesId = body.seriesId == null ? null : Number(body.seriesId);
+  if (requestedSeriesId !== null && (!Number.isSafeInteger(requestedSeriesId) || requestedSeriesId < 1)) {
+    return json(request, env, { error: "잘못된 시리즈입니다. 시리즈를 다시 선택해주세요." }, 400);
+  }
+  let seriesId = requestedSeriesId;
   let seriesOrder = Number(body.seriesOrder) || null;
   if (seriesId) {
     const series = await env.tagspark_snsd.prepare("SELECT id, created_by FROM archive_series WHERE id = ?").bind(seriesId).first<{ id: number; created_by: string }>();
@@ -672,11 +676,10 @@ async function importPostypePost(request: Request, env: Env) {
     if (!seriesId) {
       seriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
     }
-    if (!seriesOrder) seriesOrder = await nextArchiveSeriesOrder(env, seriesId);
     const result = await env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, ?, ?)
-    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(postypeHtmlToPlainText(content)) || null, createdBy, groupName, seriesId, seriesOrder, canonicalFinalUrl).run();
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, COALESCE(?, (SELECT COALESCE(MAX(series_order), 0) + 1 FROM works WHERE series_id = ?)), ?)
+    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(postypeHtmlToPlainText(content)) || null, createdBy, groupName, seriesId, seriesOrder, seriesId, canonicalFinalUrl).run();
     return json(request, env, { status: "imported", workId: result.meta.last_row_id, title });
   } catch (error) {
     await env.FILES.delete(objectKey);
@@ -701,18 +704,25 @@ function downloadFilename(work: { title: string; author: string; pairing: string
 type ArchiveSeriesIdentity = { title: string; author: string; groupName: string; pairing: string; createdBy: string };
 
 async function findOrCreateArchiveSeries(env: Env, identity: ArchiveSeriesIdentity) {
-  const existing = await env.tagspark_snsd.prepare(`
-    SELECT id FROM archive_series
-    WHERE title = ? AND author = ? AND group_name = ? AND pairing = ?
-    ORDER BY id ASC LIMIT 1
-  `).bind(identity.title, identity.author, identity.groupName, identity.pairing).first<{ id: number }>();
-  if (existing) return existing.id;
-
-  const result = await env.tagspark_snsd.prepare(`
+  await env.tagspark_snsd.prepare(`
     INSERT INTO archive_series (title, description, created_by, author, group_name, pairing)
-    VALUES (?, '', ?, ?, ?, ?)
-  `).bind(identity.title, identity.createdBy, identity.author, identity.groupName, identity.pairing).run();
-  return Number(result.meta.last_row_id);
+    SELECT ?, '', ?, ?, ?, ?
+    WHERE NOT EXISTS (
+      SELECT 1 FROM archive_series
+      WHERE title = ? AND author = ? AND group_name = ? AND pairing = ? AND created_by = ?
+    )
+  `).bind(
+    identity.title, identity.createdBy, identity.author, identity.groupName, identity.pairing,
+    identity.title, identity.author, identity.groupName, identity.pairing, identity.createdBy,
+  ).run();
+
+  const series = await env.tagspark_snsd.prepare(`
+    SELECT id FROM archive_series
+    WHERE title = ? AND author = ? AND group_name = ? AND pairing = ? AND created_by = ?
+    ORDER BY id ASC LIMIT 1
+  `).bind(identity.title, identity.author, identity.groupName, identity.pairing, identity.createdBy).first<{ id: number }>();
+  if (!series) throw new Error("시리즈를 만들거나 찾지 못했습니다.");
+  return series.id;
 }
 
 async function fillArchiveSeriesIdentity(env: Env, seriesId: number, identity: Pick<ArchiveSeriesIdentity, "author" | "groupName" | "pairing">) {
@@ -723,12 +733,6 @@ async function fillArchiveSeriesIdentity(env: Env, seriesId: number, identity: P
         pairing = CASE WHEN pairing = '' THEN ? ELSE pairing END
     WHERE id = ?
   `).bind(identity.author, identity.groupName, identity.pairing, seriesId).run();
-}
-
-async function nextArchiveSeriesOrder(env: Env, seriesId: number) {
-  const last = await env.tagspark_snsd.prepare("SELECT COALESCE(MAX(series_order), 0) + 1 AS next_order FROM works WHERE series_id = ?")
-    .bind(seriesId).first<{ next_order: number }>();
-  return last?.next_order ?? 1;
 }
 
 async function listWorks(request: Request, env: Env, url: URL) {
@@ -844,11 +848,14 @@ async function createWork(request: Request, env: Env) {
     if (collection === "archive" && !archiveSeriesId) {
       archiveSeriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
     }
-    if (archiveSeriesId && archiveSeriesOrder === null) archiveSeriesOrder = await nextArchiveSeriesOrder(env, archiveSeriesId);
+    const seriesOrderSql = archiveSeriesId
+      ? "COALESCE(?, (SELECT COALESCE(MAX(series_order), 0) + 1 FROM works WHERE series_id = ?))"
+      : "?";
+    const seriesOrderBindings = archiveSeriesId ? [archiveSeriesOrder, archiveSeriesId] : [archiveSeriesOrder];
     const result = await env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, archiveSeriesId, archiveSeriesOrder, collection === "archive" ? sourceUrl : null).run();
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${seriesOrderSql}, ?)
+    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, archiveSeriesId, ...seriesOrderBindings, collection === "archive" ? sourceUrl : null).run();
     return json(request, env, { id: result.meta.last_row_id }, 201);
   } catch (error) {
     await env.FILES.delete(objectKey);
