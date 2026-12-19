@@ -282,10 +282,15 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   const [sourceUrl, setSourceUrl] = useState("");
   const [importingSource, setImportingSource] = useState(false);
   const [sourceIsSeries, setSourceIsSeries] = useState(false);
+  const [sourcePreviewReady, setSourcePreviewReady] = useState(false);
+  const [sourcePosts, setSourcePosts] = useState<Array<{ url: string; title: string }>>([]);
+  const [seriesImportProgress, setSeriesImportProgress] = useState("");
   const archiveEditorRef = useRef<HTMLDivElement>(null);
   const [series, setSeries] = useState<Array<{ id: number; title: string; work_count: number }>>([]);
   const [seriesChoice, setSeriesChoice] = useState("");
   const [seriesQuery, setSeriesQuery] = useState("");
+  const [seriesSelectionLoading, setSeriesSelectionLoading] = useState(false);
+  const seriesSelectionRequestRef = useRef(0);
   const [newSeriesTitle, setNewSeriesTitle] = useState("");
   const [seriesOrder, setSeriesOrder] = useState("");
   const [files, setFiles] = useState<SelectedTextFile[]>([]);
@@ -500,6 +505,37 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     setSearchQuery("");
   };
 
+  const selectArchiveSeries = async (item: { id: number; title: string }) => {
+    const requestId = ++seriesSelectionRequestRef.current;
+    setSeriesChoice(String(item.id));
+    setSeriesQuery(item.title);
+    setTitle(item.title);
+    setSeriesSelectionLoading(true);
+    setError("");
+    try {
+      const response = await fetch(snsdApiUrl(`/api/works?collection=archive&seriesId=${item.id}&sort=new`));
+      if (!response.ok) throw new Error(await readApiError(response));
+      const existingWorks = await response.json() as SnsdWork[];
+      if (requestId !== seriesSelectionRequestRef.current) return;
+      const existingWork = existingWorks
+        .filter(work => work.series_id === item.id)
+        .sort((a, b) => (a.series_order ?? 0) - (b.series_order ?? 0))[0];
+      if (existingWork) {
+        setTitle(existingWork.series_title || item.title);
+        setAuthor(existingWork.author);
+        setGroupName(existingWork.group_name ?? "");
+        setPairing(existingWork.pairing);
+        setReason(existingWork.reason ?? "");
+      }
+    } catch (selectionError) {
+      if (requestId === seriesSelectionRequestRef.current) {
+        setError(selectionError instanceof Error ? selectionError.message : "시리즈 정보를 불러오지 못했습니다.");
+      }
+    } finally {
+      if (requestId === seriesSelectionRequestRef.current) setSeriesSelectionLoading(false);
+    }
+  };
+
   const openOfflineGuide = () => {
     setOfflineGuideOpen(false);
     window.localStorage.setItem(OFFLINE_GUIDE_SEEN_KEY, "true");
@@ -576,12 +612,17 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         kind: "post" | "series";
         title?: string;
         author?: string;
-        content?: string;
         sourceUrl?: string;
+        groupName?: string;
+        pairing?: string;
+        tags?: string[];
         posts?: Array<{ url: string; title: string }>;
       };
       if (result.kind === "series") {
         setSourceIsSeries(true);
+        setSourcePreviewReady(true);
+        setSourcePosts(result.posts ?? []);
+        setArchiveText("");
         if (result.title) {
           setTitle(result.title);
           setNewSeriesTitle(result.title);
@@ -589,16 +630,21 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           setSeriesQuery("");
         }
         if (result.author) setAuthor(result.author);
+        if (result.groupName) setGroupName(result.groupName);
+        if (result.pairing) setPairing(result.pairing);
         return;
       }
       setSourceIsSeries(false);
+      setSourcePreviewReady(true);
+      setSourcePosts([]);
       setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
       setTitle(result.title ?? "");
       setAuthor(result.author ?? "");
-      setArchiveText(result.content ?? "");
       setSourceUrl(result.sourceUrl ?? link.trim());
-      if (!result.content?.trim()) setError("본문이 비어 있어요. 원문 공개 여부를 확인해주세요.");
+      if (result.groupName) setGroupName(result.groupName);
+      if (result.pairing) setPairing(result.pairing);
     } catch (previewError) {
+      setSourcePreviewReady(false);
       setError(previewError instanceof Error ? previewError.message : "원문을 가져오지 못했습니다.");
     } finally {
       setImportingSource(false);
@@ -646,8 +692,13 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const importingWholeSeries = isArchive && archiveInputMode === "link" && sourceIsSeries;
-    if (isArchive && (!title.trim() || !groupName.trim() || !pairing.trim() || (!importingWholeSeries && !archiveText.trim()))) {
+    const importingLink = isArchive && archiveInputMode === "link";
+    const importingWholeSeries = importingLink && sourceIsSeries;
+    if (importingLink && (!sourcePreviewReady || (sourceIsSeries && sourcePosts.length === 0))) {
+      setError("가져올 링크를 먼저 확인하고 회차 목록을 불러와주세요.");
+      return;
+    }
+    if (isArchive && (!title.trim() || !groupName.trim() || !pairing.trim() || (!importingLink && !archiveText.trim()))) {
       setError("제목, 그룹명, 씨피와 본문을 확인해주세요.");
       return;
     }
@@ -659,7 +710,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       setError("미리보기를 읽지 못한 파일이 있어요. 다른 인코딩으로 다시 시도해주세요.");
       return;
     }
-    if (isArchive && !importingWholeSeries && new TextEncoder().encode(archiveText).byteLength > MAX_FILE_SIZE) {
+    if (isArchive && !importingLink && new TextEncoder().encode(archiveText).byteLength > MAX_FILE_SIZE) {
       setError("본문은 최대 5MB까지 입력할 수 있습니다.");
       return;
     }
@@ -674,18 +725,71 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     body.set("reason", reason.trim());
     body.set("createdBy", getSnsdUserId());
     try {
-      if (importingWholeSeries) {
-        const response = await fetch(snsdApiUrl("/api/postype/import-series"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId() }),
-        });
-        if (!response.ok) throw new Error(await readApiError(response));
-        const result = await response.json() as { importedCount: number };
-        setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
+      if (importingLink) {
+        let seriesId: number | null = null;
+        let importedCount = 0;
+        if (importingWholeSeries) {
+          const prepareResponse = await fetch(snsdApiUrl("/api/postype/import-series"), {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: sourceUrl, title, createdBy: getSnsdUserId() }),
+          });
+          if (!prepareResponse.ok) throw new Error(await readApiError(prepareResponse));
+          seriesId = (await prepareResponse.json() as { seriesId: number }).seriesId;
+          setSeriesImportProgress(`0 / ${sourcePosts.length}화`);
+          let cursor = 0;
+          let completed = 0;
+          const failures: string[] = [];
+          const worker = async () => {
+            while (true) {
+              const index = cursor++;
+              const post = sourcePosts[index];
+              if (!post) return;
+              try {
+                const response = await fetch(snsdApiUrl("/api/postype/import-post"), {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ url: post.url, title: post.title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: index + 1 }),
+                });
+                if (!response.ok) throw new Error(await readApiError(response));
+                const result = await response.json() as { status: "imported" | "exists" };
+                if (result.status === "imported") importedCount += 1;
+              } catch (episodeError) {
+                failures.push(`${post.title || `회차 ${index + 1}`}: ${episodeError instanceof Error ? episodeError.message : "가져오기 실패"}`);
+              } finally {
+                completed += 1;
+                setSeriesImportProgress(`${completed} / ${sourcePosts.length}화`);
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(3, sourcePosts.length) }, () => worker()));
+          await loadWorks();
+          if (failures.length) {
+            setError(`${failures.length}화 가져오기에 실패했어요. 다시 저장을 누르면 이미 등록된 회차는 건너뛰고 이어서 처리합니다. ${failures.slice(0, 3).join(" · ")}`);
+            return;
+          }
+        } else {
+          if (seriesChoice === "new") {
+            if (!newSeriesTitle.trim()) throw new Error("새 시리즈 이름을 입력해주세요.");
+            const seriesResponse = await fetch(snsdApiUrl("/api/series"), {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ title: newSeriesTitle.trim(), createdBy: getSnsdUserId() }),
+            });
+            if (!seriesResponse.ok) throw new Error(await readApiError(seriesResponse));
+            seriesId = (await seriesResponse.json() as { id: number }).id;
+          } else if (seriesChoice) {
+            seriesId = Number(seriesChoice);
+          }
+          const response = await fetch(snsdApiUrl("/api/postype/import-post"), {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: seriesOrder ? Number(seriesOrder) : undefined }),
+          });
+          if (!response.ok) throw new Error(await readApiError(response));
+          const result = await response.json() as { status: "imported" | "exists" };
+          importedCount = result.status === "imported" ? 1 : 0;
+        }
+        setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
         window.localStorage.setItem(composeCollapsedKey, "true");
         setComposeOpen(false);
-        setToast(`${result.importedCount}개 회차를 시리즈에 저장했습니다.`);
+        setToast(importedCount ? (importingWholeSeries ? `${importedCount}개 회차를 시리즈에 저장했습니다.` : "원문과 작품 정보를 저장했습니다.") : "이미 등록된 원문입니다.");
         window.setTimeout(() => setToast(""), 3000);
         await loadWorks();
         return;
@@ -714,7 +818,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       }
       const response = await fetch(snsdApiUrl("/api/works"), { method: "POST", body });
       if (!response.ok) throw new Error(await readApiError(response));
-      setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder(""); setFiles([]);
+      setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder(""); setFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
       window.localStorage.setItem(composeCollapsedKey, "true");
       setComposeOpen(false);
@@ -1095,10 +1199,11 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
               </div>
               {archiveInputMode === "link" && <div className={styles.sourceImport}>
                 <div className={styles.sourceImportRow}>
-                  <input value={sourceUrl} onChange={event => { setSourceUrl(event.target.value); setSourceIsSeries(false); setArchiveText(""); }} placeholder="포스타입 작품 또는 시리즈 링크" aria-label="포스타입 원본 링크" />
+                  <input value={sourceUrl} onChange={event => { setSourceUrl(event.target.value); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setArchiveText(""); setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setSeriesImportProgress(""); }} placeholder="포스타입 작품 또는 시리즈 링크" aria-label="포스타입 원본 링크" />
                   <button type="button" disabled={importingSource || !sourceUrl.trim()} onClick={() => void previewPostypeLink()}>{importingSource ? "가져오는 중…" : "가져오기"}</button>
                 </div>
-                <p>{sourceIsSeries ? "시리즈를 확인했어요. 저장하면 회차 전체를 다시 불러와 한 시리즈로 연결합니다." : "작품 링크는 본문을 자동으로 가져와 저장합니다."}</p>
+                <p>{sourceIsSeries ? `회차 ${sourcePosts.length}개를 찾았어요. 저장하면 본문을 서버에서 한 회차씩 가져와 같은 시리즈에 등록합니다.` : sourcePreviewReady ? "제목과 작가 등 원문 정보를 채웠어요. 저장하면 본문은 서버에서 가져와 보관합니다." : "링크를 확인하면 작품 정보가 자동으로 입력됩니다."}</p>
+                {seriesImportProgress && <p role="status">가져오는 중: {seriesImportProgress}</p>}
               </div>}
               {archiveInputMode === "manual" && <input value={sourceUrl} onChange={event => setSourceUrl(event.target.value)} placeholder="원본 링크 (선택)" aria-label="원본 링크" />}
               {!(archiveInputMode === "link" && sourceIsSeries) && <div className={styles.seriesPicker}>
@@ -1120,7 +1225,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 {!seriesChoice && seriesQuery.trim() && (
                   <div className={styles.seriesResults} role="listbox" aria-label="시리즈 검색 결과">
                     {series.map(item => (
-                      <button type="button" role="option" key={item.id} onClick={() => { setSeriesChoice(String(item.id)); setSeriesQuery(item.title); }}>
+                      <button type="button" role="option" key={item.id} onClick={() => void selectArchiveSeries(item)}>
                         <span>{item.title}</span><small>{item.work_count}편</small>
                       </button>
                     ))}
@@ -1135,7 +1240,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
               {archiveInputMode === "manual" && <div className={styles.textCounter}>{new TextEncoder().encode(archiveText).byteLength.toLocaleString()} / 5MB</div>}
               <textarea value={reason} onChange={event => setReason(event.target.value)} placeholder="설명 (선택)" rows={3} maxLength={1000} />
               {error && <p className={styles.error} role="alert">{error}</p>}
-              <button className={styles.submitButton} disabled={submitting} type="submit">{submitting ? (sourceIsSeries ? "회차 전체 가져오는 중…" : "저장 중…") : (sourceIsSeries ? "시리즈 전체 저장" : "저장")}</button>
+              <button className={styles.submitButton} disabled={submitting || seriesSelectionLoading} type="submit">{seriesSelectionLoading ? "시리즈 정보 불러오는 중…" : submitting ? (sourceIsSeries ? `회차 가져오는 중${seriesImportProgress ? ` · ${seriesImportProgress}` : "…"}` : "저장 중…") : (sourceIsSeries ? "시리즈 전체 저장" : "저장")}</button>
             </form>
           ) : (
             <form className={styles.form} onSubmit={handleSubmit}>

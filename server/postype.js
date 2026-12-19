@@ -4,6 +4,37 @@ const SCRAPER_HEADERS = {
   "User-Agent": "Mozilla/5.0 (compatible; bot)",
 };
 
+const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+function retryDelay(response, attempt) {
+  const header = response?.headers?.get?.("Retry-After");
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 5000);
+  const dateDelay = header ? Date.parse(header) - Date.now() : 0;
+  if (Number.isFinite(dateDelay) && dateDelay > 0) return Math.min(dateDelay, 5000);
+  return 250 * (2 ** attempt);
+}
+
+export async function fetchWithRetry(url, init = {}, fetchImpl = fetch, { maxAttempts = 3, timeoutMs = 12_000 } = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    try {
+      response = await fetchImpl(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response && (!RETRYABLE_STATUSES.has(response.status) || attempt === maxAttempts - 1)) return response;
+    if (response?.body) await response.body.cancel().catch(() => {});
+    if (attempt < maxAttempts - 1) await new Promise(resolve => setTimeout(resolve, retryDelay(response, attempt)));
+  }
+  throw lastError instanceof Error ? lastError : new Error("Postype request timed out or failed.");
+}
+
 function normalizePublishedAt(value) {
   if (value === null || value === undefined || value === "") return null;
 
@@ -74,9 +105,9 @@ export async function fetchLatestSeriesPublishedAt(seriesId, fetchImpl = fetch) 
   url.searchParams.set("page", "0");
   url.searchParams.set("size", "1");
 
-  const response = await fetchImpl(url, {
+  const response = await fetchWithRetry(url, {
     headers: { ...SCRAPER_HEADERS, "postype-lang": "ko" },
-  });
+  }, fetchImpl);
   if (!response.ok) {
     const error = new Error(`Postype series API returned ${response.status}`);
     error.status = response.status;
@@ -107,10 +138,10 @@ export async function fetchPostedAt(sourceUrl, fetchImpl = fetch) {
     return fetchLatestSeriesPublishedAt(seriesId, fetchImpl);
   }
 
-  const response = await fetchImpl(sourceUrl, {
+  const response = await fetchWithRetry(sourceUrl, {
     headers: SCRAPER_HEADERS,
     redirect: "follow",
-  });
+  }, fetchImpl);
   if (!response.ok) {
     const error = new Error(`Postype page returned ${response.status}`);
     error.status = response.status;

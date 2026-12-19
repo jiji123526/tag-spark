@@ -61,33 +61,70 @@ function parseId(value: string) {
 }
 
 function decodeHtml(value: string) {
-  return value
-    .replace(/&nbsp;|&#160;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([\da-f]+);/gi, (_match, code: string) => String.fromCodePoint(parseInt(code, 16)));
+  return value.replace(/&(#x[\da-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (entity, code: string) => {
+    const named: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+    if (code[0] !== "#") return named[code.toLowerCase()] ?? entity;
+    const point = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+    return point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+  });
+}
+
+function extractBalancedElement(html: string, tag: string, openingIndex: number) {
+  const openingEnd = html.indexOf(">", openingIndex);
+  if (openingEnd < 0) return "";
+  let depth = 1;
+  const token = new RegExp(`<\\/?${tag}\\b[^>]*>`, "gi");
+  token.lastIndex = openingEnd + 1;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(html))) {
+    if (match[0].startsWith("</")) depth -= 1;
+    else if (!/\/>$/.test(match[0])) depth += 1;
+    if (depth === 0) return html.slice(openingEnd + 1, match.index);
+  }
+  return "";
+}
+
+function extractPostypeBodyHtml(html: string) {
+  const safeHtml = html.replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "");
+  const contentClasses = /(?:post[-_]?content|post__content|post-body|article-body|content-body|fr-view|ql-editor)/i;
+  const openingTags = /<(div|section)\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = openingTags.exec(safeHtml))) {
+    if (contentClasses.test(match[0])) {
+      const content = extractBalancedElement(safeHtml, match[1], match.index);
+      if (content.trim()) return content;
+    }
+  }
+  const article = safeHtml.match(/<article\b[^>]*>/i);
+  if (article?.index !== undefined) {
+    const content = extractBalancedElement(safeHtml, "article", article.index);
+    if (content.trim()) return content;
+  }
+
+  for (const key of ["postContent", "contentBody", "body", "content"]) {
+    const serializedContent = new RegExp(`"${key}"\\s*:\\s*("(?:\\\\.|[^"\\\\])*")`, "gi");
+    while ((match = serializedContent.exec(html))) {
+      try {
+        const value = JSON.parse(match[1]) as string;
+        if (/<\/?(?:p|br|strong|b|em|i|div)\b/i.test(value)) return value;
+      } catch { /* Try the next occurrence of this field. */ }
+    }
+  }
+  return "";
 }
 
 function postypeHtmlToMarkdown(html: string) {
-  const serializedContent = html.match(/"(?:body|content|postContent|contentBody)"\s*:\s*("(?:\\.|[^"\\])*")/i)?.[1];
-  let embedded = "";
-  if (serializedContent) {
-    try { embedded = JSON.parse(serializedContent) as string; } catch { /* fall back to markup selectors */ }
-  }
-  const article = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1]
-    ?? html.match(/<(?:div|section)\b[^>]*class=["'][^"']*(?:post-content|post__content|post-body|article-body|content-body)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section)>/i)?.[1]
-    ?? (embedded.match(/<\/?(?:p|br|strong|b|em|i|div)\b/i) ? embedded : "")
-    ?? "";
+  const article = extractPostypeBodyHtml(html);
   if (!article) return "";
   return decodeHtml(article
     .replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "")
     .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
     .replace(/<(strong|b)\b[^>]*>/gi, "**").replace(/<\/(strong|b)>/gi, "**")
     .replace(/<(em|i)\b[^>]*>/gi, "*").replace(/<\/(em|i)>/gi, "*")
+    .replace(/<span\b[^>]*style=["'][^"']*font-weight\s*:\s*(?:bold|[6-9]00)[^"']*["'][^>]*>/gi, "**")
+    .replace(/<span\b[^>]*style=["'][^"']*font-style\s*:\s*italic[^"']*["'][^>]*>/gi, "*")
+    .replace(/<span\b[^>]*>/gi, "").replace(/<\/span>/gi, "")
+    .replace(/<img\b[^>]*alt=["']([^"']*)["'][^>]*>/gi, "![Image: $1]")
     .replace(/<h1\b[^>]*>/gi, "\n\n# ").replace(/<h2\b[^>]*>/gi, "\n\n## ").replace(/<h3\b[^>]*>/gi, "\n\n### ")
     .replace(/<\/(?:h[1-3])>/gi, "\n\n")
     .replace(/<blockquote\b[^>]*>/gi, "\n\n> ").replace(/<\/blockquote>/gi, "\n\n")
@@ -107,6 +144,123 @@ function getPostypeMeta(html: string, key: string) {
   return match ? decodeHtml(match[1]) : "";
 }
 
+function extractPostypeTags(html: string) {
+  const tags = new Set<string>();
+  for (const value of [getPostypeMeta(html, "keywords"), getPostypeMeta(html, "article:tag")]) {
+    value.split(/[,，|]/).map(tag => decodeHtml(tag).trim().replace(/^#/, "")).filter(Boolean).forEach(tag => tags.add(tag));
+  }
+  const tagSection = html.match(/<(?:h[1-6]|strong|b)[^>]*>\s*(?:태그|tags?)\s*<\/(?:h[1-6]|strong|b)>[\s\S]{0,5000}/i)?.[0] ?? "";
+  for (const match of tagSection.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const label = decodeHtml(match[1].replace(/<[^>]+>/g, "")).trim().replace(/^#/, "");
+    if (label && label.length <= 60) tags.add(label);
+  }
+  return [...tags].slice(0, 30);
+}
+
+function inferArchiveFields(tags: string[]) {
+  const groupAliases = new Map([
+    ["소녀시대", "소녀시대"], ["girls' generation", "소녀시대"], ["girls generation", "소녀시대"], ["snsd", "소녀시대"],
+  ]);
+  const groupName = tags.map(tag => groupAliases.get(tag.toLocaleLowerCase())).find(Boolean) ?? "";
+  const pairingTags = tags.filter(tag => tag !== groupName && (/(?:립|총|컾|cp)$/i.test(tag) || /[×x/&＋+]/i.test(tag)));
+  return { groupName, pairing: pairingTags.slice(0, 6).join(", ") };
+}
+
+function canonicalPostypeUrl(value: string) {
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:" || !/(^|\.)postype\.com$/i.test(parsed.hostname)) throw new Error("포스타입 링크만 가져올 수 있습니다.");
+  parsed.hash = "";
+  parsed.search = "";
+  parsed.pathname = parsed.pathname.replace(/\/$/, "");
+  return parsed.toString();
+}
+
+async function fetchPostype(url: string | URL, init: RequestInit = {}) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal, redirect: "follow" });
+      if (![408, 429, 500, 502, 503, 504].includes(response.status) || attempt === 2) return response;
+      const retryAfter = Number(response.headers.get("Retry-After"));
+      const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 3000) : 250 * (2 ** attempt);
+      await new Promise(resolve => setTimeout(resolve, delay));
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (2 ** attempt)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("포스타입 응답이 지연되고 있습니다.");
+}
+
+async function readPostypeText(response: Response, maxBytes = 12 * 1024 * 1024, timeoutMs = 12_000) {
+  const contentLength = Number(response.headers.get("Content-Length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) throw new Error("포스타입 응답이 너무 큽니다.");
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let totalBytes = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    while (true) {
+      const result = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            void reader.cancel();
+            reject(new Error("포스타입 응답 본문을 읽는 시간이 초과됐습니다."));
+          }, timeoutMs);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      if (result.done) break;
+      totalBytes += result.value.byteLength;
+      if (totalBytes > maxBytes) throw new Error("포스타입 응답이 너무 큽니다.");
+      chunks.push(decoder.decode(result.value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join("");
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+    reader.releaseLock();
+  }
+}
+
+async function listPostypeSeriesPosts(seriesId: string, username: string) {
+  const size = 100;
+  const posts = new Map<string, string>();
+  for (let page = 0; page < 50; page += 1) {
+    const apiUrl = new URL(`/api/v1/series/${seriesId}/posts`, "https://api.postype.com");
+    apiUrl.searchParams.append("sort", "publishedAt,asc");
+    apiUrl.searchParams.append("sort", "createdAt,asc");
+    apiUrl.searchParams.set("page", String(page));
+    apiUrl.searchParams.set("size", String(size));
+    const response = await fetchPostype(apiUrl, { headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json", "postype-lang": "ko" } });
+    if (!response.ok) throw new Error(`시리즈 회차 목록을 불러오지 못했습니다. (${response.status})`);
+    const data = JSON.parse(await readPostypeText(response, 2 * 1024 * 1024)) as { content?: Array<Record<string, unknown>>; totalPages?: number; last?: boolean; page?: { totalPages?: number; last?: boolean } };
+    const items = data.content ?? [];
+    for (const entry of items) {
+      const feed = (entry.feedItem && typeof entry.feedItem === "object" ? entry.feedItem : entry) as Record<string, unknown>;
+      const post = (feed.post && typeof feed.post === "object" ? feed.post : {}) as Record<string, unknown>;
+      const candidateUrl = String(feed.url ?? feed.postUrl ?? post.url ?? "");
+      const postId = String(feed.postId ?? post.id ?? entry.postId ?? "");
+      const url = candidateUrl.startsWith("https://") ? canonicalPostypeUrl(candidateUrl) : postId ? canonicalPostypeUrl(`https://www.postype.com/@${username}/post/${postId}`) : "";
+      if (url && /^\/@[^/]+\/post\/\d+$/.test(new URL(url).pathname)) posts.set(url, String(feed.title ?? post.title ?? entry.title ?? ""));
+    }
+    const totalPages = data.totalPages ?? data.page?.totalPages;
+    const isLast = data.last ?? data.page?.last;
+    if (isLast === true || (Number.isInteger(totalPages) && page + 1 >= Number(totalPages)) || items.length < size) return [...posts].map(([url, title]) => ({ url, title }));
+  }
+  throw new Error("시리즈가 너무 커서 회차 목록을 한 번에 확인하지 못했습니다. 나눠서 가져와주세요.");
+}
+
 async function previewPostype(request: Request, env: Env) {
   const body = await request.json<{ url?: string }>();
   let source: URL;
@@ -117,140 +271,125 @@ async function previewPostype(request: Request, env: Env) {
     return json(request, env, { error: "포스타입 작품 또는 시리즈 링크를 입력해주세요." }, 400);
   }
 
-  const response = await fetch(source, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
+  const response = await fetchPostype(source, { headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
   if (!response.ok) return json(request, env, { error: `원문 페이지를 불러오지 못했습니다. (${response.status})` }, 400);
-  const html = await response.text();
   const finalUrl = response.url || source.toString();
   if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
+  const html = await readPostypeText(response);
   const isSeries = source.pathname.includes("/series/");
   if (isSeries) {
-    const found = new Map<string, string>();
-    const links = html.matchAll(/<a\b[^>]*href=["']([^"']*\/\@[^"']*\/post\/\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi);
-    for (const item of links) {
-      const href = new URL(decodeHtml(item[1]), finalUrl);
-      const label = decodeHtml(item[2].replace(/<[^>]+>/g, "")).trim();
-      found.set(href.toString().split("#")[0], label || `회차 ${found.size + 1}`);
-    }
+    const username = source.pathname.split("/")[1].slice(1);
+    const posts = await listPostypeSeriesPosts(source.pathname.match(/\/series\/(\d+)/)?.[1] ?? "", username);
+    const tags = extractPostypeTags(html);
+    const inferred = inferArchiveFields(tags);
     return json(request, env, {
       kind: "series",
-      title: getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "") || "",
-      author: getPostypeMeta(html, "article:author"),
-      posts: [...found].map(([url, title]) => ({ url, title })),
+      title: getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "") || html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1].replace(/<[^>]+>/g, "").trim() || "",
+      author: getPostypeMeta(html, "article:author") || username,
+      tags,
+      ...inferred,
+      posts,
     });
   }
 
-  const content = postypeHtmlToMarkdown(html);
-  if (!content) return json(request, env, { error: "본문을 자동으로 읽지 못했습니다. 공개 페이지인지 확인하거나 직접 입력을 선택해주세요." }, 422);
   const title = getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "")
     || html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1].replace(/<[^>]+>/g, "").trim() || "";
-  const author = getPostypeMeta(html, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "";
-  return json(request, env, { kind: "post", title: decodeHtml(title), author, content, sourceUrl: finalUrl });
+  const tags = extractPostypeTags(html);
+  return json(request, env, { kind: "post", title: decodeHtml(title), author: getPostypeMeta(html, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "", tags, ...inferArchiveFields(tags), sourceUrl: canonicalPostypeUrl(finalUrl) });
 }
 
 async function importPostypeSeries(request: Request, env: Env) {
-  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string }>();
+  const body = await request.json<{ url?: string; title?: string; createdBy?: string }>();
   const title = body.title?.trim().slice(0, 120) ?? "";
-  const author = body.author?.trim().slice(0, 80) ?? "";
-  const groupName = body.groupName?.trim().slice(0, 80) ?? "";
-  const pairing = body.pairing?.trim().slice(0, 80) ?? "";
-  const reason = body.reason?.trim().slice(0, 1000) ?? "";
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
-  let source: URL;
+  let sourceUrl: string;
   try {
-    source = new URL(body.url ?? "");
-    if (source.protocol !== "https:" || !/(^|\.)postype\.com$/i.test(source.hostname) || !/^\/@[^/]+\/series\/(\d+)/.test(source.pathname)) throw new Error("invalid");
+    sourceUrl = canonicalPostypeUrl(body.url ?? "");
+    if (!/^\/@[^/]+\/series\/\d+$/.test(new URL(sourceUrl).pathname)) throw new Error("invalid");
   } catch {
     return json(request, env, { error: "포스타입 시리즈 링크를 입력해주세요." }, 400);
   }
-  if (!title || !groupName || !pairing || !createdBy) return json(request, env, { error: "시리즈명, 그룹명, 씨피를 입력해주세요." }, 400);
+  if (!title || !createdBy) return json(request, env, { error: "시리즈명과 사용자 정보가 필요합니다." }, 400);
 
-  const seriesResponse = await fetch(source, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
-  if (!seriesResponse.ok) return json(request, env, { error: `시리즈 페이지를 불러오지 못했습니다. (${seriesResponse.status})` }, 400);
-  const seriesHtml = await seriesResponse.text();
-  const seriesPageUrl = seriesResponse.url || source.toString();
-  if (!/(^|\.)postype\.com$/i.test(new URL(seriesPageUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
-  const seriesId = source.pathname.match(/\/series\/(\d+)/)?.[1];
-  if (!seriesId) return json(request, env, { error: "시리즈 ID를 확인하지 못했습니다." }, 400);
-
-  const posts = new Map<string, string>();
+  const existing = await env.tagspark_snsd.prepare("SELECT id, title, created_by FROM archive_series WHERE source_url = ? LIMIT 1").bind(sourceUrl).first<{ id: number; title: string; created_by: string }>();
+  if (existing) {
+    if (existing.created_by !== createdBy) return json(request, env, { error: "이 원본 시리즈는 이미 다른 사용자 보관함에 연결되어 있습니다." }, 409);
+    return json(request, env, { seriesId: existing.id, title: existing.title, alreadyExists: true });
+  }
   try {
-    for (let page = 0; page < 5; page += 1) {
-      const apiUrl = new URL(`/api/v1/series/${seriesId}/posts`, "https://api.postype.com");
-      apiUrl.searchParams.append("sort", "publishedAt,asc");
-      apiUrl.searchParams.append("sort", "createdAt,asc");
-      apiUrl.searchParams.set("page", String(page));
-      apiUrl.searchParams.set("size", "100");
-      const response = await fetch(apiUrl, { headers: { "User-Agent": "Mozilla/5.0", Accept: "application/json", "postype-lang": "ko" } });
-      if (!response.ok) break;
-      const data = await response.json() as { content?: Array<Record<string, unknown>> };
-      const entries = data.content ?? [];
-      for (const entry of entries) {
-        const feed = (entry.feedItem && typeof entry.feedItem === "object" ? entry.feedItem : entry) as Record<string, unknown>;
-        const post = (feed.post && typeof feed.post === "object" ? feed.post : {}) as Record<string, unknown>;
-        const id = String(feed.postId ?? post.id ?? feed.id ?? entry.postId ?? entry.id ?? "");
-        const candidateUrl = String(feed.url ?? feed.postUrl ?? post.url ?? "");
-        const postUrl = candidateUrl.startsWith("https://")
-          ? candidateUrl
-          : id ? `https://www.postype.com/@${source.pathname.split("/")[1].slice(1)}/post/${id}` : "";
-        if (postUrl && /(^|\.)postype\.com$/i.test(new URL(postUrl).hostname)) {
-          posts.set(postUrl.split("#")[0], String(feed.title ?? post.title ?? entry.title ?? ""));
-        }
-      }
-      if (entries.length < 100) break;
-    }
-  } catch {
-    // Use links rendered into the series page if the public feed API is unavailable.
-  }
-  const pageLinks = seriesHtml.matchAll(/<a\b[^>]*href=["']([^"']*\/\@[^"']*\/post\/\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi);
-  for (const item of pageLinks) {
-    const href = new URL(decodeHtml(item[1]), seriesPageUrl);
-    if (/(^|\.)postype\.com$/i.test(href.hostname)) posts.set(href.toString().split("#")[0], decodeHtml(item[2].replace(/<[^>]+>/g, "")).trim());
-  }
-  if (!posts.size) return json(request, env, { error: "시리즈 회차 목록을 불러오지 못했습니다." }, 422);
-  if (posts.size > 100) return json(request, env, { error: `회차가 ${posts.size}개라 한 번에 가져올 수 없습니다. 현재는 100화까지 지원합니다.` }, 413);
-
-  const entries = [...posts].map(([url, postTitle], index) => ({ url, title: postTitle || `회차 ${index + 1}`, index }));
-  const imported: Array<{ url: string; title: string; content: string }> = [];
-  for (let start = 0; start < entries.length; start += 5) {
-    const batch = await Promise.all(entries.slice(start, start + 5).map(async entry => {
-      const response = await fetch(entry.url, { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
-      if (!response.ok) throw new Error(`${entry.title} 페이지를 읽지 못했습니다. (${response.status})`);
-      const html = await response.text();
-      const finalUrl = response.url || entry.url;
-      if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) throw new Error("포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다.");
-      const content = postypeHtmlToMarkdown(html);
-      if (!content) throw new Error(`${entry.title} 본문을 읽지 못했습니다. 공개 회차인지 확인해주세요.`);
-      const pageTitle = getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "") || entry.title;
-      const bytes = new TextEncoder().encode(content);
-      if (bytes.byteLength > MAX_FILE_SIZE) throw new Error(`${pageTitle} 본문이 5MB를 초과합니다.`);
-      return { url: finalUrl, title: decodeHtml(pageTitle).slice(0, 120), content };
-    }));
-    imported.push(...batch);
-  }
-
-  const resolvedAuthor = author || getPostypeMeta(seriesHtml, "article:author") || source.pathname.match(/^\/@([^/]+)/)?.[1] || "익명";
-  const seriesResult = await env.tagspark_snsd.prepare("INSERT INTO archive_series (title, description, created_by) VALUES (?, ?, ?)")
-    .bind(title, "", createdBy).run();
-  const newSeriesId = Number(seriesResult.meta.last_row_id);
-  const objectKeys: string[] = [];
-  try {
-    for (const [index, post] of imported.entries()) {
-      const bytes = new TextEncoder().encode(post.content);
-      const objectKey = `works/${crypto.randomUUID()}.txt`;
-      objectKeys.push(objectKey);
-      await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${post.title}.txt`, sourceEncoding: "utf-8" } });
-      await env.tagspark_snsd.prepare(`
-        INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, ?, ?)
-      `).bind(post.title, resolvedAuthor, pairing, reason, objectKey, `${post.title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(post.content) || null, createdBy, groupName, newSeriesId, index + 1, post.url).run();
-    }
+    const result = await env.tagspark_snsd.prepare("INSERT INTO archive_series (title, description, created_by, source_url) VALUES (?, '', ?, ?)")
+      .bind(title, createdBy, sourceUrl).run();
+    return json(request, env, { seriesId: result.meta.last_row_id, title, alreadyExists: false }, 201);
   } catch (error) {
-    await env.tagspark_snsd.prepare("DELETE FROM works WHERE series_id = ?").bind(newSeriesId).run();
-    await env.tagspark_snsd.prepare("DELETE FROM archive_series WHERE id = ?").bind(newSeriesId).run();
-    await Promise.all(objectKeys.map(key => env.FILES.delete(key)));
-    return json(request, env, { error: error instanceof Error ? error.message : "시리즈를 저장하지 못했습니다." }, 500);
+    const raced = await env.tagspark_snsd.prepare("SELECT id, title, created_by FROM archive_series WHERE source_url = ? LIMIT 1").bind(sourceUrl).first<{ id: number; title: string; created_by: string }>();
+    if (raced?.created_by === createdBy) return json(request, env, { seriesId: raced.id, title: raced.title, alreadyExists: true });
+    throw error;
   }
-  return json(request, env, { seriesId: newSeriesId, title, importedCount: imported.length, author: resolvedAuthor }, 201);
+}
+
+async function importPostypePost(request: Request, env: Env) {
+  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string; seriesId?: number; seriesOrder?: number }>();
+  const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
+  let requestedUrl: string;
+  try {
+    requestedUrl = canonicalPostypeUrl(body.url ?? "");
+    if (!/^\/@[^/]+\/post\/\d+$/.test(new URL(requestedUrl).pathname)) throw new Error("invalid");
+  } catch {
+    return json(request, env, { error: "포스타입 단편 또는 회차 링크를 입력해주세요." }, 400);
+  }
+  if (!createdBy) return json(request, env, { error: "사용자 정보가 필요합니다." }, 400);
+
+  const alreadyStored = await env.tagspark_snsd.prepare("SELECT id, title FROM works WHERE source_url = ? LIMIT 1").bind(requestedUrl).first<{ id: number; title: string }>();
+  if (alreadyStored) return json(request, env, { status: "exists", workId: alreadyStored.id, title: alreadyStored.title });
+
+  const response = await fetchPostype(requestedUrl, { headers: { "User-Agent": "Mozilla/5.0", Accept: "text/html" } });
+  if (!response.ok) return json(request, env, { error: `원문 회차를 불러오지 못했습니다. (${response.status})` }, 400);
+  const finalUrl = response.url || requestedUrl;
+  let canonicalFinalUrl: string;
+  try { canonicalFinalUrl = canonicalPostypeUrl(finalUrl); } catch { return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400); }
+  const existingFinal = await env.tagspark_snsd.prepare("SELECT id, title FROM works WHERE source_url = ? LIMIT 1").bind(canonicalFinalUrl).first<{ id: number; title: string }>();
+  if (existingFinal) return json(request, env, { status: "exists", workId: existingFinal.id, title: existingFinal.title });
+
+  const html = await readPostypeText(response);
+  const content = postypeHtmlToMarkdown(html);
+  if (!content) return json(request, env, { error: "본문을 읽지 못했습니다. 공개 회차인지 확인해주세요." }, 422);
+  const bytes = new TextEncoder().encode(content);
+  if (bytes.byteLength > MAX_FILE_SIZE) return json(request, env, { error: "본문이 5MB를 초과합니다." }, 413);
+  const tags = extractPostypeTags(html);
+  const inferred = inferArchiveFields(tags);
+  const title = (body.title?.trim() || getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "") || new URL(canonicalFinalUrl).pathname.split("/").slice(-1)[0] || "제목 없음").slice(0, 120);
+  const author = (body.author?.trim() || getPostypeMeta(html, "article:author") || new URL(canonicalFinalUrl).pathname.split("/")[1]?.slice(1) || "익명").slice(0, 80);
+  const groupName = (body.groupName?.trim() || inferred.groupName).slice(0, 80);
+  const pairing = (body.pairing?.trim() || inferred.pairing).slice(0, 80);
+  const reason = body.reason?.trim().slice(0, 1000) ?? "";
+  if (!groupName || !pairing) return json(request, env, { error: "그룹명과 씨피를 입력하거나 원문 태그를 확인해주세요." }, 400);
+
+  const seriesId = Number(body.seriesId) || null;
+  let seriesOrder = Number(body.seriesOrder) || null;
+  if (seriesId) {
+    const series = await env.tagspark_snsd.prepare("SELECT id, created_by FROM archive_series WHERE id = ?").bind(seriesId).first<{ id: number; created_by: string }>();
+    if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
+    if (series.created_by !== createdBy) return json(request, env, { error: "시리즈 작성자만 회차를 추가할 수 있습니다." }, 403);
+    if (!seriesOrder) {
+      const last = await env.tagspark_snsd.prepare("SELECT COALESCE(MAX(series_order), 0) + 1 AS next_order FROM works WHERE series_id = ?").bind(seriesId).first<{ next_order: number }>();
+      seriesOrder = last?.next_order ?? 1;
+    }
+  }
+
+  const objectKey = `works/${crypto.randomUUID()}.txt`;
+  await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${title}.txt`, sourceEncoding: "utf-8" } });
+  try {
+    const result = await env.tagspark_snsd.prepare(`
+      INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, ?, ?)
+    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(content) || null, createdBy, groupName, seriesId, seriesOrder, canonicalFinalUrl).run();
+    return json(request, env, { status: "imported", workId: result.meta.last_row_id, title });
+  } catch (error) {
+    await env.FILES.delete(objectKey);
+    const duplicate = await env.tagspark_snsd.prepare("SELECT id, title FROM works WHERE source_url = ? LIMIT 1").bind(canonicalFinalUrl).first<{ id: number; title: string }>();
+    if (duplicate) return json(request, env, { status: "exists", workId: duplicate.id, title: duplicate.title });
+    throw error;
+  }
 }
 
 function downloadFilename(work: { title: string; author: string; pairing: string }) {
@@ -755,6 +894,7 @@ export default {
       if (parts[0] !== "api") return json(request, env, { error: "Not found" }, 404);
       if (parts[1] === "postype" && parts[2] === "preview" && request.method === "POST") return previewPostype(request, env);
       if (parts[1] === "postype" && parts[2] === "import-series" && request.method === "POST") return importPostypeSeries(request, env);
+      if (parts[1] === "postype" && parts[2] === "import-post" && request.method === "POST") return importPostypePost(request, env);
       if (parts[1] === "series") {
         if (request.method === "GET") return listArchiveSeries(request, env);
         if (request.method === "POST") return createArchiveSeries(request, env);

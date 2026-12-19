@@ -1,4 +1,4 @@
-import { extractPostedAt, extractSeriesMetrics } from "./postype.js";
+import { extractPostedAt, extractSeriesMetrics, fetchWithRetry } from "./postype.js";
 
 const SCRAPER_HEADERS = {
   Accept: "text/html,application/xhtml+xml,application/json",
@@ -46,10 +46,10 @@ async function clearDeletedMarker(sql, workId) {
 
 export async function scrapeWork({ work, sql, fetchImpl = fetch }) {
   try {
-    const response = await fetchImpl(work.source_url, {
+    const response = await fetchWithRetry(work.source_url, {
       headers: SCRAPER_HEADERS,
       redirect: "follow",
-    });
+    }, fetchImpl);
 
     if (!response.ok && (response.status === 404 || response.status === 410)) {
       await markAsDeleted(sql, work.id);
