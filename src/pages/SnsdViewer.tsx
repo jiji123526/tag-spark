@@ -277,8 +277,9 @@ export default function SnsdViewer() {
   const paragraphRefs = useRef<Array<HTMLElement | null>>([]);
   const lastScrollY = useRef(window.scrollY);
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
-  const isArchiveViewer = isArchiveRoute || requestedFromArchive || work?.collection === "archive";
-  const usesMarkdown = isArchiveViewer || work?.collection === "archive";
+  const isArchiveRecord = work?.collection === "archive";
+  const isArchiveViewer = isArchiveRoute || requestedFromArchive || isArchiveRecord;
+  const usesMarkdown = isArchiveRecord;
   const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
   const [seriesWorksLoaded, setSeriesWorksLoaded] = useState(false);
   const [content, setContent] = useState("");
@@ -434,7 +435,7 @@ export default function SnsdViewer() {
   }, [nameRuleStorageKey]);
 
   useEffect(() => {
-    if (!id || isArchiveViewer) {
+    if (!id || isArchiveRecord || (isArchiveViewer && !work?.collection)) {
       setManualChapters([]);
       setManualChaptersLoaded(true);
       return;
@@ -454,7 +455,7 @@ export default function SnsdViewer() {
         }
       });
     return () => controller.abort();
-  }, [id, isArchiveViewer]);
+  }, [id, isArchiveRecord, isArchiveViewer, work?.collection]);
 
   useEffect(() => {
     if (!chapterEditMode) return;
@@ -923,7 +924,7 @@ export default function SnsdViewer() {
   };
 
   const openChapterList = () => {
-    if (isArchiveViewer) {
+    if (isArchiveRecord) {
       setChaptersOpen(true);
       setSearchOpen(false);
       setFontSizeOpen(false);
@@ -941,7 +942,7 @@ export default function SnsdViewer() {
     setFontSizeOpen(false);
   };
 
-  const archiveSeriesEntries = isArchiveViewer && work
+  const archiveSeriesEntries = isArchiveRecord && work
     ? (seriesWorks.length ? seriesWorks : [work])
     : [];
 
@@ -1203,13 +1204,13 @@ export default function SnsdViewer() {
         <div className={styles.chapterOverlay} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
           <section className={styles.chapterSheet} role="dialog" aria-modal="true" aria-labelledby="chapter-title">
             <div className={styles.chapterSheetHeader}>
-              <h2 id="chapter-title">{isArchiveViewer ? `${work?.series_title || "시리즈"} · ${archiveSeriesEntries.length}화` : <>{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</>}</h2>
+              <h2 id="chapter-title">{isArchiveRecord ? `${work?.series_title || "시리즈"} · ${archiveSeriesEntries.length}화` : <>{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</>}</h2>
               <div className={styles.chapterHeaderActions}>
                 <button type="button" onClick={() => setChaptersOpen(false)} aria-label="닫기">×</button>
               </div>
             </div>
             <div className={styles.chapterList}>
-              {isArchiveViewer ? (
+              {isArchiveRecord ? (
                 archiveSeriesEntries.map((entry, index) => {
                   const isRead = (getSnsdReadProgress(entry.id)?.progress ?? 0) >= 0.98;
                   return (
@@ -1261,7 +1262,7 @@ export default function SnsdViewer() {
                 </>
               )}
             </div>
-            {!isArchiveViewer && <div className={styles.chapterFooter}>
+            {!isArchiveRecord && <div className={styles.chapterFooter}>
               <button type="button" onClick={() => { setChapterManagementMode(mode => !mode); setChapterMessage(""); }}>{chapterManagementMode ? "수정 완료" : "목차 수정하기"}</button>
             </div>}
           </section>

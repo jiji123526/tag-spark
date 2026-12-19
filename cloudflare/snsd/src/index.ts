@@ -734,8 +734,11 @@ async function nextArchiveSeriesOrder(env: Env, seriesId: number) {
 async function listWorks(request: Request, env: Env, url: URL) {
   const viewer = url.searchParams.get("viewer")?.trim().slice(0, 100) ?? "";
   const collection = url.searchParams.get("collection") === "archive" ? "archive" : "snsd";
+  const includeSnsd = collection === "archive" && url.searchParams.get("includeSnsd") === "1";
   const seriesIdValue = url.searchParams.get("seriesId") ?? "";
   const seriesId = seriesIdValue ? parseId(seriesIdValue) : null;
+  const groupName = includeSnsd ? "CASE WHEN w.collection = 'snsd' THEN '소녀시대' ELSE w.group_name END" : "w.group_name";
+  const collectionFilter = includeSnsd ? "w.collection IN ('archive', 'snsd')" : "w.collection = ?";
   const order = url.searchParams.get("sort") === "new"
     ? "w.created_at DESC"
     : "score DESC, w.created_at DESC";
@@ -751,7 +754,7 @@ async function listWorks(request: Request, env: Env, url: URL) {
       GROUP BY work_id
     )
     SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename, w.source_url,
-      w.file_size, w.chapter_count, w.created_at, w.collection, w.group_name,
+      w.file_size, w.chapter_count, w.created_at, w.collection, ${groupName} AS group_name,
       w.series_id, w.series_order, s.title AS series_title,
       COALESCE(lc.score, 0) AS score,
       COALESCE(cc.comment_count, 0) AS comment_count,
@@ -761,9 +764,9 @@ async function listWorks(request: Request, env: Env, url: URL) {
     LEFT JOIN archive_series s ON s.id = w.series_id
     LEFT JOIN like_counts lc ON lc.work_id = w.id
     LEFT JOIN comment_counts cc ON cc.work_id = w.id
-    WHERE w.collection = ? ${collection === "archive" && seriesId ? "AND w.series_id = ?" : ""}
+    WHERE ${collectionFilter} ${collection === "archive" && seriesId ? "AND w.series_id = ?" : ""}
     ORDER BY ${order}
-  `).bind(viewer, collection, ...(collection === "archive" && seriesId ? [seriesId] : [])).all();
+  `).bind(viewer, ...(includeSnsd ? [] : [collection]), ...(collection === "archive" && seriesId ? [seriesId] : [])).all();
   return json(request, env, result.results);
 }
 

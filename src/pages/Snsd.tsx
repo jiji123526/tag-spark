@@ -327,7 +327,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     if (!hasWorksRef.current) setLoading(true);
     try {
       const viewer = encodeURIComponent(getSnsdUserId());
-      const response = await fetch(snsdApiUrl(`/api/works?collection=${collection}&viewer=${viewer}`));
+      const includeSnsd = isArchive ? "&includeSnsd=1" : "";
+      const response = await fetch(snsdApiUrl(`/api/works?collection=${collection}${includeSnsd}&viewer=${viewer}`));
       if (!response.ok) throw new Error(await readApiError(response));
       const loadedWorks = await response.json() as SnsdWork[];
       setWorks(loadedWorks);
@@ -1391,6 +1392,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
             const cardSeriesWorks = isArchive && work.series_id
               ? works.filter(candidate => candidate.series_id === work.series_id)
               : [work];
+            const isRoutedSnsdWork = isArchive && work.collection === "snsd";
             const allOfflineSaved = cardSeriesWorks.length > 0 && cardSeriesWorks.every(chapter => offlineSaved.has(chapter.id));
             const cardOfflineBusy = cardSeriesWorks.some(chapter => offlineBusy.has(chapter.id));
             const cardDownloadBusy = cardSeriesWorks.some(chapter => downloading.has(chapter.id));
@@ -1428,8 +1430,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                             <DownloadIcon />{cardDownloadBusy ? "파일 묶는 중…" : "파일 다운로드"}
                           </button>
                         ) : <a href={downloadUrl(work.id)} download={downloadFilename(work)} onClick={() => setOpenMenu(null)}><DownloadIcon />파일 다운로드</a>}
-                        {Boolean(work.is_owner) && <button type="button" onClick={() => beginEdit(work)}>수정</button>}
-                        {Boolean(work.is_owner) && <button
+                        {Boolean(work.is_owner) && !isRoutedSnsdWork && <button type="button" onClick={() => beginEdit(work)}>수정</button>}
+                        {Boolean(work.is_owner) && !isRoutedSnsdWork && <button
                           className={styles.deleteMenuItem}
                           type="button"
                           disabled={isArchive && Boolean(work.series_id) && !cardSeriesWorks.every(chapter => Boolean(chapter.is_owner))}
