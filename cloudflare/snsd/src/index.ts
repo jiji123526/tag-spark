@@ -118,6 +118,7 @@ function extractBalancedElement(html: string, tag: string, openingIndex: number)
 function extractPostypeBodyHtml(html: string) {
   const safeHtml = html
     .replace(/<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>/gi, "")
+    .replace(/<section\b(?=[^>]*\bclass=["'][^"']*\bpay-support\b[^"']*["'])[^>]*>[\s\S]*?<\/section>/gi, "")
     .replace(/<div\b(?=[^>]*\bid=["']paid_product_list["'])[^>]*>[\s\S]*?<\/div>/gi, "");
   const contentClasses = /(?:post[-_]?content|post__content|post-body|article-body|content-body|fr-view|ql-editor)/i;
   const openingTags = /<(div|section)\b[^>]*>/gi;
@@ -221,6 +222,23 @@ function getPostypeTitle(html: string) {
   return getPostypeHeading(html, "h1")
     || (typeof structuredTitle === "string" ? structuredTitle.trim() : "")
     || getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, "");
+}
+
+function getPostypeSeriesTitle(html: string) {
+  const heading = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+  const headingText = heading
+    ? decodeHtml(heading.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim()
+    : "";
+  if (headingText) return headingText;
+
+  const metaTitle = getPostypeMeta(html, "og:title")
+    || decodeHtml(html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
+  const siteName = getPostypeMeta(html, "og:site_name");
+  if (siteName) {
+    const escapedSiteName = siteName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return metaTitle.replace(new RegExp(`\\s*[:|·-]\\s*${escapedSiteName}$`, "i"), "").trim();
+  }
+  return metaTitle.replace(/\s*[|·-]\s*포스타입.*$/i, "").trim();
 }
 
 function isPostypeJavaScriptShell(html: string) {
@@ -427,6 +445,8 @@ async function previewPostype(request: Request, env: Env) {
       posts = pagePosts.reverse();
     }
     if (!posts.length) return json(request, env, { error: "시리즈의 첫 회차를 찾지 못했어요. 공개된 시리즈인지 확인해주세요." }, 422);
+    const seriesTitle = getPostypeSeriesTitle(html);
+    if (!seriesTitle) return json(request, env, { error: "시리즈 이름을 읽지 못했어요. 시리즈 페이지를 확인해주세요." }, 422);
 
     let firstPostHtml = "";
     try {
@@ -440,7 +460,7 @@ async function previewPostype(request: Request, env: Env) {
     const inferred = inferArchiveFields(tags);
     return json(request, env, {
       kind: "series",
-      title: getPostypeTitle(firstPostHtml) || posts[0].title || getPostypeHeading(html, "h1") || getPostypeMeta(html, "og:title").replace(/\s*[|·-]\s*포스타입.*$/i, ""),
+      title: seriesTitle,
       author: getPostypeAuthor(firstPostHtml) || getPostypeMeta(firstPostHtml, "article:author") || username,
       tags,
       ...inferred,
