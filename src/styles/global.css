@@ -38,6 +38,9 @@ html.dark {
 #root:has([data-page="snsd-dashboard"]) {
   max-width: none;
 }
+#root:has([data-page="archive-dashboard"]) {
+  max-width: none;
+}
 :root {
   	
   	/* Color */

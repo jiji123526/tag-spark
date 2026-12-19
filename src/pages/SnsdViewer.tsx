@@ -1112,16 +1112,20 @@ export default function SnsdViewer() {
             </div>
             <div className={styles.chapterList}>
               {isArchiveViewer ? (
-                archiveSeriesEntries.map((entry, index) => (
-                  <div className={styles.chapterItem} key={entry.id}>
-                    <button
-                      className={`${styles.chapterLocation} ${entry.id === work?.id ? styles.chapterCurrent : ""}`}
-                      type="button"
-                      onClick={() => openArchiveSeriesEntry(entry)}
-                      aria-current={entry.id === work?.id ? "page" : undefined}
-                    ><strong>{entry.series_order ?? index + 1}</strong><span>{entry.title}</span></button>
-                  </div>
-                ))
+                archiveSeriesEntries.map((entry, index) => {
+                  const isRead = (getSnsdReadProgress(entry.id)?.progress ?? 0) >= 0.98;
+                  return (
+                    <div className={styles.chapterItem} key={entry.id}>
+                      <button
+                        className={`${styles.chapterLocation} ${entry.id === work?.id ? styles.chapterCurrent : ""} ${isRead ? styles.chapterRead : ""}`}
+                        type="button"
+                        onClick={() => openArchiveSeriesEntry(entry)}
+                        aria-current={entry.id === work?.id ? "page" : undefined}
+                        aria-label={`${entry.series_order ?? index + 1}. ${entry.title}${isRead ? ", 읽음" : ""}`}
+                      ><strong>{entry.series_order ?? index + 1}</strong><span>{entry.title}</span></button>
+                    </div>
+                  );
+                })
               ) : (
                 <>
                   {(chapters === null || (chapters.length === 0 && !manualChaptersLoaded)) && <p className={styles.emptyChapters}>목차를 준비 중입니다…</p>}
