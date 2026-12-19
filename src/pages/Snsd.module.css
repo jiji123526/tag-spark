@@ -363,8 +363,11 @@
 .postDropdown .deleteMenuItem { color: #f33d4d; }
 .menuBackdrop { position: fixed; inset: 0; z-index: 50; padding: 0; border: 0; background: transparent; }
 .postContent { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 0; }
+.workTitleRow { display: flex; width: 100%; min-width: 0; align-items: baseline; justify-content: space-between; gap: 12px; }
 .workTitle {
-  display: inline;
+  display: block;
+  min-width: 0;
+  flex: 1;
   padding: 0;
   border: 0;
   background: transparent;
@@ -378,6 +381,7 @@
   text-decoration: none;
 }
 
+.seriesCount { flex: 0 0 auto; color: var(--snsd-muted); font-size: 13px; font-weight: 400; letter-spacing: normal; white-space: nowrap; }
 .workTitle:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pairingTags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .pairingTag {

@@ -17,6 +17,7 @@ export type SnsdWork = {
   series_id?: number | null;
   series_order?: number | null;
   series_title?: string | null;
+  source_url?: string | null;
 };
 
 export type SnsdComment = {

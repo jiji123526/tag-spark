@@ -91,7 +91,7 @@ async function listWorks(request: Request, env: Env, url: URL) {
       FROM comments
       GROUP BY work_id
     )
-    SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename,
+    SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename, w.source_url,
       w.file_size, w.chapter_count, w.created_at, w.collection, w.group_name,
       w.series_id, w.series_order, s.title AS series_title,
       COALESCE(lc.score, 0) AS score,
@@ -119,6 +119,17 @@ async function createWork(request: Request, env: Env) {
   const createdBy = cleanText(form.get("createdBy"), 100);
   const seriesIdValue = cleanText(form.get("seriesId"), 20);
   const seriesOrderValue = cleanText(form.get("seriesOrder"), 20);
+  const sourceUrlValue = cleanText(form.get("sourceUrl"), 2000);
+  let sourceUrl: string | null = null;
+  if (sourceUrlValue) {
+    try {
+      const parsedSourceUrl = new URL(sourceUrlValue);
+      if (parsedSourceUrl.protocol !== "https:" || !/(^|\.)postype\.com$/i.test(parsedSourceUrl.hostname)) throw new Error("invalid");
+      sourceUrl = parsedSourceUrl.toString();
+    } catch {
+      return json(request, env, { error: "포스타입 원본 링크를 확인해주세요." }, 400);
+    }
+  }
   const file = form.get("file");
   const seriesId = seriesIdValue ? parseId(seriesIdValue) : null;
   const requestedSeriesOrder = seriesOrderValue ? Number(seriesOrderValue) : null;
@@ -170,9 +181,9 @@ async function createWork(request: Request, env: Env) {
 
   try {
     const result = await env.tagspark_snsd.prepare(`
-      INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, collection === "archive" ? seriesId : null, collection === "archive" ? seriesOrder : null).run();
+      INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, collection === "archive" ? seriesId : null, collection === "archive" ? seriesOrder : null, collection === "archive" ? sourceUrl : null).run();
     return json(request, env, { id: result.meta.last_row_id }, 201);
   } catch (error) {
     await env.FILES.delete(objectKey);
@@ -286,7 +297,7 @@ async function getWork(request: Request, env: Env, workId: number) {
       WHERE work_id = ?
       GROUP BY work_id
     )
-    SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename,
+    SELECT w.id, w.title, w.author, w.pairing, w.reason, w.original_filename, w.source_url,
       w.file_size, w.chapter_count, w.created_at, w.collection, w.group_name,
       w.series_id, w.series_order, s.title AS series_title,
       COALESCE(lc.score, 0) AS score,
@@ -499,22 +510,33 @@ async function deleteComment(request: Request, env: Env, workId: number, comment
 }
 
 async function updateWork(request: Request, env: Env, workId: number) {
-  const body = await request.json<{ title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string }>();
+  const body = await request.json<{ title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; sourceUrl?: string; createdBy?: string }>();
   const title = body.title?.trim().slice(0, 120) ?? "";
   const author = body.author?.trim().slice(0, 80) ?? "";
   const groupName = body.groupName?.trim().slice(0, 80) ?? "";
   const pairing = body.pairing?.trim().slice(0, 80) ?? "";
   const reason = body.reason?.trim().slice(0, 1000) ?? "";
+  const sourceUrlValue = body.sourceUrl?.trim().slice(0, 2000) ?? "";
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
   if (!title || !author || !pairing || !createdBy) {
     return json(request, env, { error: "모든 필수 항목을 입력해주세요." }, 400);
+  }
+  let sourceUrl: string | null = null;
+  if (sourceUrlValue) {
+    try {
+      const parsed = new URL(sourceUrlValue);
+      if (parsed.protocol !== "https:" || !/(^|\.)postype\.com$/i.test(parsed.hostname)) throw new Error("invalid");
+      sourceUrl = parsed.toString();
+    } catch {
+      return json(request, env, { error: "포스타입 원본 링크를 확인해주세요." }, 400);
+    }
   }
   const existing = await env.tagspark_snsd.prepare("SELECT created_by, collection FROM works WHERE id = ?").bind(workId).first<{ created_by: string; collection: string }>();
   if (!existing) return json(request, env, { error: "작품을 찾을 수 없습니다." }, 404);
   if (existing.created_by !== createdBy) return json(request, env, { error: "작성자만 수정할 수 있습니다." }, 403);
   if (existing.collection === "archive" && !groupName) return json(request, env, { error: "그룹명을 입력해주세요." }, 400);
-  await env.tagspark_snsd.prepare("UPDATE works SET title = ?, author = ?, group_name = CASE WHEN collection = 'archive' THEN ? ELSE group_name END, pairing = ?, reason = ? WHERE id = ?")
-    .bind(title, author, groupName, pairing, reason, workId).run();
+  await env.tagspark_snsd.prepare("UPDATE works SET title = ?, author = ?, group_name = CASE WHEN collection = 'archive' THEN ? ELSE group_name END, pairing = ?, reason = ?, source_url = CASE WHEN collection = 'archive' THEN ? ELSE source_url END WHERE id = ?")
+    .bind(title, author, groupName, pairing, reason, sourceUrl, workId).run();
   return json(request, env, { success: true });
 }
 

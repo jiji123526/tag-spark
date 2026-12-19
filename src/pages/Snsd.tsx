@@ -1086,7 +1086,10 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   </div>
                 </div>
                 <div className={styles.postContent}>
-                  <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}{isArchive && work.series_id && work.series_work_count ? ` (${work.series_work_count})` : ""}</a>
+                  <div className={styles.workTitleRow}>
+                    <a className={styles.workTitle} href={`/snsd/read/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
+                    {isArchive && work.series_id && work.series_work_count ? <span className={styles.seriesCount}>총 {work.series_work_count}화</span> : null}
+                  </div>
                   {work.reason && (
                     <p className={styles.recommendation}>{work.reason}</p>
                   )}
