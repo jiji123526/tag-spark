@@ -91,10 +91,11 @@ function mergeNameReplacementRules(...ruleSets: NameReplacementRule[][]) {
 
 export default function SnsdViewer() {
   const { id } = useParams();
-  const isArchiveViewer = new URLSearchParams(window.location.search).get("from") === "archive";
+  const requestedFromArchive = new URLSearchParams(window.location.search).get("from") === "archive";
   const paragraphRefs = useRef<Array<HTMLElement | null>>([]);
   const lastScrollY = useRef(window.scrollY);
   const [work, setWork] = useState<SnsdWork | null>(() => id ? getCachedSnsdViewerWork(id) : null);
+  const isArchiveViewer = requestedFromArchive || work?.collection === "archive";
   const usesMarkdown = isArchiveViewer || work?.collection === "archive";
   const [seriesWorks, setSeriesWorks] = useState<SnsdWork[]>([]);
   const [seriesWorksLoaded, setSeriesWorksLoaded] = useState(false);
@@ -322,6 +323,10 @@ export default function SnsdViewer() {
   }, [id]);
 
   useEffect(() => {
+    document.title = isArchiveViewer ? "작품 읽기 · Archive" : "작품 읽기 · SNSDFF";
+  }, [isArchiveViewer]);
+
+  useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
     const loadViewer = async () => {
@@ -351,7 +356,7 @@ export default function SnsdViewer() {
       if (!contentResponse.ok) throw new Error(await readApiError(contentResponse));
       const loadedContent = await contentResponse.text();
       setWork(loadedWork);
-      const fromArchive = new URLSearchParams(window.location.search).get("from") === "archive";
+      const fromArchive = loadedWork.collection === "archive" || requestedFromArchive;
       if (fromArchive && loadedWork.series_id) {
         const seriesResponse = await fetch(snsdApiUrl(`/api/works?collection=archive&seriesId=${loadedWork.series_id}&sort=new&viewer=${encodeURIComponent(getSnsdUserId())}`), { signal: controller.signal });
         if (seriesResponse.ok) {

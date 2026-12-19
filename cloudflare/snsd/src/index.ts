@@ -144,6 +144,15 @@ function getPostypeMeta(html: string, key: string) {
   return match ? decodeHtml(match[1]) : "";
 }
 
+function isPostypeJavaScriptShell(html: string) {
+  const title = getPostypeMeta(html, "og:title")
+    || html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]
+    || "";
+  return /^\s*JavaScript is disabled\s*$/i.test(decodeHtml(title).trim());
+}
+
+const POSTYPE_UNREADABLE_MESSAGE = "포스타입 페이지에서 작품 정보를 읽지 못했어요. 공개 링크인지 확인하거나 TXT 파일을 직접 업로드해주세요.";
+
 function extractPostypeTags(html: string) {
   const tags = new Set<string>();
   for (const value of [getPostypeMeta(html, "keywords"), getPostypeMeta(html, "article:tag")]) {
@@ -276,6 +285,7 @@ async function previewPostype(request: Request, env: Env) {
   const finalUrl = response.url || source.toString();
   if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
   const html = await readPostypeText(response);
+  if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   const isSeries = source.pathname.includes("/series/");
   if (isSeries) {
     const username = source.pathname.split("/")[1].slice(1);
@@ -351,6 +361,7 @@ async function importPostypePost(request: Request, env: Env) {
   if (existingFinal) return json(request, env, { status: "exists", workId: existingFinal.id, title: existingFinal.title });
 
   const html = await readPostypeText(response);
+  if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   const content = postypeHtmlToMarkdown(html);
   if (!content) return json(request, env, { error: "본문을 읽지 못했습니다. 공개 회차인지 확인해주세요." }, 422);
   const bytes = new TextEncoder().encode(content);
