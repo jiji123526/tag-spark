@@ -68,11 +68,23 @@
 .error { color: #f33d4d; text-align: center; }
 .chapterOverlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: stretch; justify-content: flex-end; background: rgba(0,0,0,.42); animation: chapterBackdropIn .18s ease-out; }
 .chapterSheet { display: flex; flex-direction: column; width: min(430px, 100%); height: 100%; overflow: hidden; border-left: 1px solid var(--viewer-border); background: var(--viewer-surface); box-shadow: -12px 0 36px rgba(0,0,0,.18); animation: chapterSlideIn .24s ease-out; }
-.archiveChapterOverlay { align-items: flex-end; justify-content: center; padding: 0 14px; }
-.archiveChapterOverlay .archiveChapterSheet { width: min(520px, 100%); height: min(76dvh, 680px); max-height: calc(100dvh - 24px); margin: 0 auto max(12px, env(safe-area-inset-bottom)); border: 1px solid var(--viewer-border); border-radius: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.2); animation: chapterSlideUp .24s ease-out; }
-.archiveChapterSheet .chapterSheetHeader { position: relative; justify-content: center; padding: 18px 48px 12px; }
-.archiveChapterSheet .chapterSheetHeader h2 { text-align: center; }
-.archiveChapterSheet .chapterSheetHeader button { position: absolute; right: 16px; }
+.archiveChapterOverlay { align-items: flex-end; justify-content: center; padding: 0; }
+.archiveChapterOverlay .archiveChapterSheet { position: relative; width: 100%; height: min(76dvh, 760px); max-height: calc(100dvh - 48px); margin: 0; border: 0; border-top: 1px solid var(--viewer-border); border-radius: 30px 30px 0 0; box-shadow: 0 -12px 40px rgba(0,0,0,.16); animation: chapterSlideUp .24s ease-out; }
+.archiveSheetHandle { width: 48px; height: 5px; flex: 0 0 auto; margin: 16px auto 18px; border-radius: 999px; background: var(--viewer-border); }
+.archiveChapterSheet .chapterSheetHeader { position: absolute; top: 9px; right: 12px; padding: 0; }
+.archiveChapterSheet .chapterHeaderActions button { width: 32px; height: 32px; padding: 0; border-radius: 50%; background: var(--viewer-header); font-size: 23px; }
+.archiveChapterSheet .chapterList { padding: 0 0 calc(18px + env(safe-area-inset-bottom)); }
+.archiveChapterSheet .chapterItem { min-height: 88px; }
+.archiveChapterItemCurrent { background: color-mix(in srgb, #8ba8f5 16%, var(--viewer-surface)); }
+.archiveChapterItemCurrent .archiveChapterLocation { opacity: 1; }
+.archiveChapterLocation { grid-template-columns: 64px minmax(0, 1fr); gap: 16px; padding: 17px 24px; }
+.archiveChapterLocation > .archiveChapterOrder { color: var(--viewer-muted); font-size: 16px; font-weight: 500; text-align: center; }
+.archiveChapterLocation > .archiveChapterInfo { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; overflow: hidden; white-space: normal; }
+.archiveChapterInfo > .archiveChapterTitle { max-width: 100%; color: var(--viewer-text); font-size: 18px; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; }
+.archiveChapterInfo > .archiveChapterAuthor { color: var(--viewer-muted); font-size: 15px; font-weight: 400; line-height: 1.4; text-overflow: ellipsis; }
+.archiveChapterLocation.chapterRead { opacity: .48; }
+.archiveChapterItemCurrent .archiveChapterLocation.chapterRead { opacity: 1; }
+.archiveChapterItemCurrent .archiveChapterTitle { color: var(--viewer-text); }
 .chapterSheetHeader { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 12px; }
 .chapterSheetHeader h2 { min-width: 0; flex: 1; overflow: hidden; margin: 0; font-size: 17px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .chapterSheetHeader button { padding: 2px 4px; border: 0; background: transparent; color: var(--viewer-muted); font: inherit; font-size: 24px; line-height: 1; cursor: pointer; }

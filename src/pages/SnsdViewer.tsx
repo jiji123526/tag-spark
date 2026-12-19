@@ -1207,8 +1207,11 @@ export default function SnsdViewer() {
       {chaptersOpen && (
         <div className={`${styles.chapterOverlay} ${isArchiveViewer ? styles.archiveChapterOverlay : ""}`} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
           <section className={`${styles.chapterSheet} ${isArchiveViewer ? styles.archiveChapterSheet : ""}`} role="dialog" aria-modal="true" aria-labelledby="chapter-title">
+            {isArchiveViewer && <div className={styles.archiveSheetHandle} aria-hidden="true" />}
             <div className={styles.chapterSheetHeader}>
-              <h2 id="chapter-title">{isArchiveRecord ? `${work?.series_title || "시리즈"} · ${archiveSeriesEntries.length}화` : <>{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</>}</h2>
+              {isArchiveRecord
+                ? <h2 className={styles.visuallyHidden} id="chapter-title">회차 목록</h2>
+                : <h2 id="chapter-title">{work?.title || "작품"}{chapters === null ? "" : ` · ${displayedChapters.length}${chapterPartCount > 1 ? ` · ${chapterPartCount}파트` : ""}`}</h2>}
               <div className={styles.chapterHeaderActions}>
                 <button type="button" onClick={() => setChaptersOpen(false)} aria-label="닫기">×</button>
               </div>
@@ -1218,14 +1221,14 @@ export default function SnsdViewer() {
                 archiveSeriesEntries.map((entry, index) => {
                   const isRead = (getSnsdReadProgress(entry.id)?.progress ?? 0) >= 0.98;
                   return (
-                    <div className={styles.chapterItem} key={entry.id}>
+                    <div className={`${styles.chapterItem} ${entry.id === work?.id ? styles.archiveChapterItemCurrent : ""}`} key={entry.id}>
                       <button
-                        className={`${styles.chapterLocation} ${entry.id === work?.id ? styles.chapterCurrent : ""} ${isRead ? styles.chapterRead : ""}`}
+                        className={`${styles.chapterLocation} ${styles.archiveChapterLocation} ${isRead ? styles.chapterRead : ""}`}
                         type="button"
                         onClick={() => openArchiveSeriesEntry(entry)}
                         aria-current={entry.id === work?.id ? "page" : undefined}
                         aria-label={`${entry.series_order ?? index + 1}. ${entry.title}${isRead ? ", 읽음" : ""}`}
-                      ><strong>{entry.series_order ?? index + 1}</strong><span>{entry.title}</span></button>
+                      ><strong className={styles.archiveChapterOrder}>{entry.series_order ?? index + 1}</strong><span className={styles.archiveChapterInfo}><span className={styles.archiveChapterTitle}>{entry.title}</span><span className={styles.archiveChapterAuthor}>{entry.author}</span></span></button>
                     </div>
                   );
                 })
