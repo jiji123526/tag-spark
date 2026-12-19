@@ -255,7 +255,7 @@ def main():
             result = request_json(
                 f"{args.api}/api/series",
                 "POST",
-                {"title": title, "createdBy": created_by},
+                {"title": title, "createdBy": args.created_by},
             )
             series_id = result["id"]
             existing_series[title] = series_id
@@ -263,7 +263,7 @@ def main():
         for order, item in enumerate(ordered, 1):
             if item.get("series_id") == series_id and item.get("series_order") == order:
                 continue
-            assign_work_to_series(args.api, item["id"], series_id, order, created_by)
+            assign_work_to_series(args.api, item["id"], series_id, order, args.created_by)
         grouped_count += len(ordered)
     if grouped_count:
         print(f"grouped {grouped_count} duplicate-title works into series")
