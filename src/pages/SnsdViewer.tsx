@@ -300,6 +300,8 @@ export default function SnsdViewer() {
   const [editingNameRule, setEditingNameRule] = useState("");
   const [nameRenameError, setNameRenameError] = useState("");
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [chapterSheetDragY, setChapterSheetDragY] = useState(0);
+  const [chapterSheetDragging, setChapterSheetDragging] = useState(false);
   const [chapters, setChapters] = useState<SnsdChapter[] | null>(null);
   const [manualChapters, setManualChapters] = useState<SnsdManualChapter[]>([]);
   const [manualChaptersLoaded, setManualChaptersLoaded] = useState(false);
@@ -318,6 +320,7 @@ export default function SnsdViewer() {
   const searchMatchRefs = useRef<Array<HTMLElement | null>>([]);
   const nameRewriteWorkerRef = useRef<Worker | null>(null);
   const nameRewriteRequestRef = useRef(0);
+  const chapterSheetDragRef = useRef<{ pointerId: number; startY: number } | null>(null);
   const paragraphs = useMemo(() => content ? content.split(/\r?\n\s*\r?\n/) : [], [content]);
   const fallbackDisplayParagraphs = useMemo(() => paragraphs.map(paragraph => contentFormat === "html"
     ? replacePostypeHtmlText(paragraph, nameRules)
@@ -925,6 +928,9 @@ export default function SnsdViewer() {
 
   const openChapterList = () => {
     if (isArchiveRecord) {
+      chapterSheetDragRef.current = null;
+      setChapterSheetDragY(0);
+      setChapterSheetDragging(false);
       setChaptersOpen(true);
       setSearchOpen(false);
       setFontSizeOpen(false);
@@ -940,6 +946,40 @@ export default function SnsdViewer() {
     setChaptersOpen(true);
     setSearchOpen(false);
     setFontSizeOpen(false);
+  };
+
+  const startChapterSheetDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    chapterSheetDragRef.current = { pointerId: event.pointerId, startY: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setChapterSheetDragY(0);
+    setChapterSheetDragging(true);
+  };
+
+  const moveChapterSheetDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = chapterSheetDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    setChapterSheetDragY(Math.max(0, event.clientY - drag.startY));
+  };
+
+  const finishChapterSheetDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = chapterSheetDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    chapterSheetDragRef.current = null;
+    const distance = Math.max(0, event.clientY - drag.startY);
+    setChapterSheetDragging(false);
+    if (distance >= 100) {
+      setChaptersOpen(false);
+      setChapterSheetDragY(0);
+    } else {
+      setChapterSheetDragY(0);
+    }
+  };
+
+  const cancelChapterSheetDrag = () => {
+    chapterSheetDragRef.current = null;
+    setChapterSheetDragging(false);
+    setChapterSheetDragY(0);
   };
 
   const archiveSeriesEntries = isArchiveRecord && work
@@ -1206,8 +1246,14 @@ export default function SnsdViewer() {
       </main>
       {chaptersOpen && (
         <div className={`${styles.chapterOverlay} ${isArchiveViewer ? styles.archiveChapterOverlay : ""}`} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
-          <section className={`${styles.chapterSheet} ${isArchiveViewer ? styles.archiveChapterSheet : ""}`} role="dialog" aria-modal="true" aria-labelledby="chapter-title">
-            {isArchiveViewer && <div className={styles.archiveSheetHandle} aria-hidden="true" />}
+          <section
+            className={`${styles.chapterSheet} ${isArchiveViewer ? styles.archiveChapterSheet : ""}`}
+            style={isArchiveViewer ? { transform: `translateY(${chapterSheetDragY}px)`, transition: chapterSheetDragging ? "none" : "transform .18s ease-out" } : undefined}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chapter-title"
+          >
+            {isArchiveViewer && <div className={styles.archiveSheetHandle} aria-hidden="true" onPointerDown={startChapterSheetDrag} onPointerMove={moveChapterSheetDrag} onPointerUp={finishChapterSheetDrag} onPointerCancel={cancelChapterSheetDrag} />}
             <div className={styles.chapterSheetHeader}>
               {isArchiveRecord
                 ? <h2 className={styles.visuallyHidden} id="chapter-title">회차 목록</h2>
