@@ -128,8 +128,9 @@ function escapeHtml(value: string) {
 
 function markdownToEditorHtml(markdown: string) {
   return markdown.split(/\n\s*\n/).map(paragraph => `<p>${escapeHtml(paragraph)
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*(.+?)\*/g, "<em>$1</em>")
+    .replace(/\*\*\*([\s\S]+?)\*\*\*/g, "<strong><em>$1</em></strong>")
+    .replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([\s\S]+?)\*/g, "<em>$1</em>")
     .replace(/\n/g, "<br>")}</p>`).join("");
 }
 
@@ -142,6 +143,14 @@ function editorHtmlToMarkdown(root: HTMLElement) {
       case "br": return "\n";
       case "strong": case "b": return `**${children}**`;
       case "em": case "i": return `*${children}*`;
+      case "span": {
+        const bold = /^(bold|[6-9]00)$/i.test(node.style.fontWeight.trim());
+        const italic = /^(italic|oblique)$/i.test(node.style.fontStyle.trim());
+        if (bold && italic) return `***${children}***`;
+        if (bold) return `**${children}**`;
+        if (italic) return `*${children}*`;
+        return children;
+      }
       case "blockquote": return children.trim().split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
       case "li": return `- ${children.trim()}\n`;
       case "p": case "div": case "section": return `${children}\n\n`;
@@ -170,7 +179,20 @@ function MarkdownEditor({ value, onChange, editorRef }: { value: string; onChang
       <button type="button" aria-label="기울임" onMouseDown={event => event.preventDefault()} onClick={() => format("italic")}><em>I</em></button>
       <span>붙여넣은 서식도 가능한 한 유지돼요 · 저장 형식: Markdown</span>
     </div>
-    <div ref={editorRef} className={styles.markdownEditorInput} contentEditable role="textbox" aria-multiline="true" aria-label="본문 입력" onInput={event => onChange(editorHtmlToMarkdown(event.currentTarget))} />
+    <div
+      ref={editorRef}
+      className={styles.markdownEditorInput}
+      contentEditable
+      role="textbox"
+      aria-multiline="true"
+      aria-label="본문 입력"
+      onInput={event => onChange(editorHtmlToMarkdown(event.currentTarget))}
+      onBlur={event => {
+        const markdown = editorHtmlToMarkdown(event.currentTarget);
+        onChange(markdown);
+        event.currentTarget.innerHTML = markdownToEditorHtml(markdown);
+      }}
+    />
   </div>;
 }
 
@@ -1563,7 +1585,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
             <div className={styles.helpContent}>
               <section className={styles.helpSection}>
                 <h3>대시보드</h3>
-                <p><strong>작품 올리기</strong><span>{isArchive ? "본문을 직접 입력하거나 포스타입 작품·시리즈 링크에서 가져올 수 있습니다. 시리즈 링크는 ‘가져오기’를 눌러 회차 목록을 불러온 뒤 필요한 회차만 선택하세요. 유료 회차는 자동으로 가져올 수 없으니 선택 목록에서 제외하고, 원문을 직접 입력란에 붙여넣어 따로 추가하세요. 직접 입력은 Markdown 서식을 지원하고, 링크에서 가져온 글은 원문 서식을 유지합니다." : "TXT 파일은 여러 개를 한 번에 선택하거나 끌어놓아 합칠 수 있어요. 처음에는 파일명순으로 정렬되며, 목록을 드래그하거나 화살표로 순서를 바꾼 뒤 제출하세요. 합계 5MB까지 가능하고 설명은 선택입니다."}</span></p>
+                <p><strong>작품 올리기</strong><span>{isArchive ? "본문을 직접 입력하거나 포스타입 작품·시리즈 링크에서 가져올 수 있습니다. 시리즈 링크는 ‘가져오기’를 눌러 회차 목록을 불러온 뒤 필요한 회차만 선택하세요. 유료 회차는 자동으로 가져올 수 없으니 선택 목록에서 제외하고, 원문을 직접 입력란에 붙여넣어 따로 추가하세요. 직접 입력은 Markdown과 붙여넣은 굵게·기울임 서식을 지원하고, 링크에서 가져온 글은 원문 서식을 유지합니다." : "TXT 파일은 여러 개를 한 번에 선택하거나 끌어놓아 합칠 수 있어요. 처음에는 파일명순으로 정렬되며, 목록을 드래그하거나 화살표로 순서를 바꾼 뒤 제출하세요. 합계 5MB까지 가능하고 설명은 선택입니다."}</span></p>
                 {isArchive && <p><strong>검색</strong><span>오른쪽 위 돋보기에서 제목, 작가, 그룹명, 커플링, 시리즈명으로 작품을 찾을 수 있습니다.</span></p>}
                 {isArchive && <p><strong>시리즈</strong><span>시리즈 회차는 대시보드에서 한 카드로 묶여 총 회차 수가 표시됩니다. 카드를 열면 작품을 읽고 회차를 이동할 수 있습니다.</span></p>}
                 {isArchive && <p><strong>원본 링크</strong><span>원본 링크가 등록된 작품은 카드의 점 메뉴에서 ‘원본 링크 보기’를 눌러 포스타입 페이지를 열 수 있습니다.</span></p>}
