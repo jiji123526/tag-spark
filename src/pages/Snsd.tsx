@@ -286,6 +286,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   const [sourceIsSeries, setSourceIsSeries] = useState(false);
   const [sourcePreviewReady, setSourcePreviewReady] = useState(false);
   const [sourcePosts, setSourcePosts] = useState<Array<{ url: string; title: string }>>([]);
+  const [selectedSourcePostUrls, setSelectedSourcePostUrls] = useState<string[]>([]);
   const [seriesImportProgress, setSeriesImportProgress] = useState("");
   const archiveEditorRef = useRef<HTMLDivElement>(null);
   const [series, setSeries] = useState<ArchiveSeries[]>([]);
@@ -627,7 +628,9 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       if (result.kind === "series") {
         setSourceIsSeries(true);
         setSourcePreviewReady(true);
-        setSourcePosts(result.posts ?? []);
+        const posts = result.posts ?? [];
+        setSourcePosts(posts);
+        setSelectedSourcePostUrls(posts.map(post => post.url));
         setArchiveText("");
         if (result.title) {
           setTitle(result.title);
@@ -643,6 +646,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       setSourceIsSeries(false);
       setSourcePreviewReady(true);
       setSourcePosts([]);
+      setSelectedSourcePostUrls([]);
       setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
       setTitle(result.title ?? "");
       setAuthor(result.author ?? "");
@@ -700,8 +704,15 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     event.preventDefault();
     const importingLink = isArchive && archiveInputMode === "link";
     const importingWholeSeries = importingLink && sourceIsSeries;
+    const selectedSourcePosts = sourcePosts
+      .map((post, index) => ({ post, order: index + 1 }))
+      .filter(({ post }) => selectedSourcePostUrls.includes(post.url));
     if (importingLink && (!sourcePreviewReady || (sourceIsSeries && sourcePosts.length === 0))) {
       setError("가져올 링크를 먼저 확인하고 회차 목록을 불러와주세요.");
+      return;
+    }
+    if (importingWholeSeries && selectedSourcePosts.length === 0) {
+      setError("가져올 회차를 하나 이상 선택해주세요.");
       return;
     }
     if (isArchive && (!title.trim() || !groupName.trim() || !pairing.trim() || (!importingLink && !archiveText.trim()))) {
@@ -741,32 +752,33 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           });
           if (!prepareResponse.ok) throw new Error(await readApiError(prepareResponse));
           seriesId = (await prepareResponse.json() as { seriesId: number }).seriesId;
-          setSeriesImportProgress(`0 / ${sourcePosts.length}화`);
+          setSeriesImportProgress(`0 / ${selectedSourcePosts.length}화`);
           let cursor = 0;
           let completed = 0;
           const failures: string[] = [];
           const worker = async () => {
             while (true) {
               const index = cursor++;
-              const post = sourcePosts[index];
-              if (!post) return;
+              const selected = selectedSourcePosts[index];
+              if (!selected) return;
+              const { post, order } = selected;
               try {
                 const response = await fetch(snsdApiUrl("/api/postype/import-post"), {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ url: post.url, title: post.title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: index + 1 }),
+                  body: JSON.stringify({ url: post.url, title: post.title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: order }),
                 });
                 if (!response.ok) throw new Error(await readApiError(response));
                 const result = await response.json() as { status: "imported" | "exists" };
                 if (result.status === "imported") importedCount += 1;
               } catch (episodeError) {
-                failures.push(`${post.title || `회차 ${index + 1}`}: ${episodeError instanceof Error ? episodeError.message : "가져오기 실패"}`);
+                failures.push(`${post.title || `회차 ${order}`}: ${episodeError instanceof Error ? episodeError.message : "가져오기 실패"}`);
               } finally {
                 completed += 1;
-                setSeriesImportProgress(`${completed} / ${sourcePosts.length}화`);
+                setSeriesImportProgress(`${completed} / ${selectedSourcePosts.length}화`);
               }
             }
           };
-          await Promise.all(Array.from({ length: Math.min(3, sourcePosts.length) }, () => worker()));
+          await Promise.all(Array.from({ length: Math.min(3, selectedSourcePosts.length) }, () => worker()));
           await loadWorks();
           if (failures.length) {
             setError(`${failures.length}화 가져오기에 실패했어요. 다시 저장을 누르면 이미 등록된 회차는 건너뛰고 이어서 처리합니다. ${failures.slice(0, 3).join(" · ")}`);
@@ -792,7 +804,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           const result = await response.json() as { status: "imported" | "exists" };
           importedCount = result.status === "imported" ? 1 : 0;
         }
-        setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
+        setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSelectedSourcePostUrls([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
         window.localStorage.setItem(composeCollapsedKey, "true");
         setComposeOpen(false);
         setToast(importedCount ? (importingWholeSeries ? `${importedCount}개 회차를 시리즈에 저장했습니다.` : "원문과 작품 정보를 저장했습니다.") : "이미 등록된 원문입니다.");
@@ -1237,10 +1249,37 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
               <input value={pairing} onChange={event => setPairing(event.target.value)} placeholder="씨피 *" maxLength={80} />
               {archiveInputMode === "link" && <div className={styles.sourceImport}>
                 <div className={styles.sourceImportRow}>
-                  <input value={sourceUrl} onChange={event => { setSourceUrl(event.target.value); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setArchiveText(""); setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setSeriesImportProgress(""); }} placeholder="포스타입 작품 또는 시리즈 링크" aria-label="포스타입 원본 링크" />
+                  <input value={sourceUrl} onChange={event => { setSourceUrl(event.target.value); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSelectedSourcePostUrls([]); setArchiveText(""); setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setSeriesImportProgress(""); }} placeholder="포스타입 작품 또는 시리즈 링크" aria-label="포스타입 원본 링크" />
                   <button type="button" disabled={importingSource || !sourceUrl.trim()} onClick={() => void previewPostypeLink()}>{importingSource ? "가져오는 중…" : "가져오기"}</button>
                 </div>
-                <p>{sourceIsSeries ? `회차 ${sourcePosts.length}개를 찾았어요. 저장하면 본문을 서버에서 한 회차씩 가져와 같은 시리즈에 등록합니다.` : sourcePreviewReady ? "제목과 작가 등 원문 정보를 채웠어요. 저장하면 본문은 서버에서 가져와 보관합니다." : "링크를 확인하면 작품 정보가 자동으로 입력됩니다."}</p>
+                <p>{sourceIsSeries ? `회차 ${sourcePosts.length}개를 찾았어요. 가져올 회차를 선택해주세요.` : sourcePreviewReady ? "제목과 작가 등 원문 정보를 채웠어요. 저장하면 본문은 서버에서 가져와 보관합니다." : "링크를 확인하면 작품 정보가 자동으로 입력됩니다."}</p>
+                {sourceIsSeries && sourcePosts.length > 0 && <div className={styles.sourceEpisodePicker}>
+                  <label className={styles.sourceEpisodeSelectAll}>
+                    <input
+                      type="checkbox"
+                      checked={sourcePosts.every(post => selectedSourcePostUrls.includes(post.url))}
+                      onChange={event => setSelectedSourcePostUrls(event.target.checked ? sourcePosts.map(post => post.url) : [])}
+                    />
+                    <span>전체 선택</span>
+                    <span className={styles.sourceEpisodeCount}>{selectedSourcePostUrls.length} / {sourcePosts.length}화</span>
+                  </label>
+                  <div className={styles.sourceEpisodeList} aria-label="가져올 회차 선택">
+                    {sourcePosts.map((post, index) => <label className={styles.sourceEpisodeItem} key={post.url}>
+                      <input
+                        type="checkbox"
+                        checked={selectedSourcePostUrls.includes(post.url)}
+                        onChange={event => {
+                          const checked = event.target.checked;
+                          setSelectedSourcePostUrls(current => checked
+                            ? [...current, post.url]
+                            : current.filter(url => url !== post.url));
+                        }}
+                      />
+                      <span className={styles.sourceEpisodeOrder}>{index + 1}</span>
+                      <span className={styles.sourceEpisodeTitle}>{post.title || `${index + 1}화`}</span>
+                    </label>)}
+                  </div>
+                </div>}
                 {seriesImportProgress && <p role="status">가져오는 중: {seriesImportProgress}</p>}
               </div>}
               {archiveInputMode === "manual" && <input value={sourceUrl} onChange={event => setSourceUrl(event.target.value)} placeholder="원본 링크 (선택)" aria-label="원본 링크" />}
@@ -1294,7 +1333,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
               {archiveInputMode === "manual" && <div className={styles.textCounter}>{new TextEncoder().encode(archiveText).byteLength.toLocaleString()} / 5MB</div>}
               <textarea value={reason} onChange={event => setReason(event.target.value)} placeholder="설명 (선택)" rows={3} maxLength={1000} />
               {error && <p className={styles.error} role="alert">{error}</p>}
-              <button className={styles.submitButton} disabled={submitting || seriesSelectionLoading || importingSource} type="submit">{importingSource ? "가져오는 중…" : seriesSelectionLoading ? "시리즈 정보 불러오는 중…" : submitting ? (sourceIsSeries ? `회차 가져오는 중${seriesImportProgress ? ` · ${seriesImportProgress}` : "…"}` : "저장 중…") : (sourceIsSeries ? "시리즈 전체 저장" : "저장")}</button>
+              <button className={styles.submitButton} disabled={submitting || seriesSelectionLoading || importingSource || (sourceIsSeries && selectedSourcePostUrls.length === 0)} type="submit">{importingSource ? "가져오는 중…" : seriesSelectionLoading ? "시리즈 정보 불러오는 중…" : submitting ? (sourceIsSeries ? `회차 가져오는 중${seriesImportProgress ? ` · ${seriesImportProgress}` : "…"}` : "저장 중…") : (sourceIsSeries ? "선택한 회차 저장" : "저장")}</button>
             </form>
           ) : (
             <form className={styles.form} onSubmit={handleSubmit}>
