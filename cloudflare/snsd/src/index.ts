@@ -783,6 +783,7 @@ async function createWork(request: Request, env: Env) {
   const pairing = cleanText(form.get("pairing"), 80);
   const reason = cleanText(form.get("reason"), 1000);
   const createdBy = cleanText(form.get("createdBy"), 100);
+  const contentFormat = cleanText(form.get("contentFormat"), 20);
   const seriesIdValue = cleanText(form.get("seriesId"), 20);
   const seriesOrderValue = cleanText(form.get("seriesOrder"), 20);
   const sourceUrlValue = cleanText(form.get("sourceUrl"), 2000);
@@ -805,6 +806,12 @@ async function createWork(request: Request, env: Env) {
   }
   if (collection === "archive" && !groupName) {
     return json(request, env, { error: "그룹명을 입력해주세요." }, 400);
+  }
+  if (contentFormat && !["markdown", "html"].includes(contentFormat)) {
+    return json(request, env, { error: "지원하지 않는 본문 형식입니다." }, 400);
+  }
+  if (contentFormat === "html" && collection !== "archive") {
+    return json(request, env, { error: "HTML 본문은 Archive 작품만 저장할 수 있습니다." }, 400);
   }
   if (seriesIdValue && !seriesId) {
     return json(request, env, { error: "잘못된 시리즈입니다." }, 400);
@@ -839,7 +846,11 @@ async function createWork(request: Request, env: Env) {
   const objectKey = `works/${crypto.randomUUID()}.txt`;
   await env.FILES.put(objectKey, utf8Bytes, {
     httpMetadata: { contentType: "text/plain; charset=utf-8" },
-    customMetadata: { originalFilename: file.name, sourceEncoding: decoded.encoding },
+    customMetadata: {
+      originalFilename: file.name,
+      sourceEncoding: decoded.encoding,
+      ...(contentFormat === "html" ? { contentFormat: "html" } : {}),
+    },
   });
 
   try {

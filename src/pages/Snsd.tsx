@@ -134,6 +134,10 @@ function markdownToEditorHtml(markdown: string) {
     .replace(/\n/g, "<br>")}</p>`).join("");
 }
 
+function hasMarkdownEmphasis(value: string) {
+  return /\*\*[\s\S]+?\*\*|\*[^*\n]+?\*/.test(value);
+}
+
 function editorHtmlToMarkdown(root: HTMLElement) {
   const convert = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
@@ -177,7 +181,7 @@ function MarkdownEditor({ value, onChange, editorRef }: { value: string; onChang
     <div className={styles.markdownToolbar} aria-label="본문 서식">
       <button type="button" aria-label="굵게" onMouseDown={event => event.preventDefault()} onClick={() => format("bold")}><strong>B</strong></button>
       <button type="button" aria-label="기울임" onMouseDown={event => event.preventDefault()} onClick={() => format("italic")}><em>I</em></button>
-      <span>붙여넣은 서식도 가능한 한 유지돼요 · 저장 형식: Markdown</span>
+      <span>붙여넣은 서식을 유지해 저장해요</span>
     </div>
     <div
       ref={editorRef}
@@ -187,10 +191,16 @@ function MarkdownEditor({ value, onChange, editorRef }: { value: string; onChang
       aria-multiline="true"
       aria-label="본문 입력"
       onInput={event => onChange(editorHtmlToMarkdown(event.currentTarget))}
+      onPaste={event => {
+        const markdown = event.clipboardData.getData("text/plain");
+        if (!markdown || !hasMarkdownEmphasis(markdown)) return;
+        event.preventDefault();
+        document.execCommand("insertHTML", false, markdownToEditorHtml(markdown));
+        onChange(editorHtmlToMarkdown(event.currentTarget));
+      }}
       onBlur={event => {
         const markdown = editorHtmlToMarkdown(event.currentTarget);
         onChange(markdown);
-        event.currentTarget.innerHTML = markdownToEditorHtml(markdown);
       }}
     />
   </div>;
@@ -726,6 +736,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     event.preventDefault();
     const importingLink = isArchive && archiveInputMode === "link";
     const importingWholeSeries = importingLink && sourceIsSeries;
+    const directArchiveContent = archiveEditorRef.current?.innerHTML.trim() || archiveText.trim();
     const selectedSourcePosts = sourcePosts
       .map((post, index) => ({ post, order: index + 1 }))
       .filter(({ post }) => selectedSourcePostUrls.includes(post.url));
@@ -749,7 +760,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       setError("미리보기를 읽지 못한 파일이 있어요. 다른 인코딩으로 다시 시도해주세요.");
       return;
     }
-    if (isArchive && !importingLink && new TextEncoder().encode(archiveText).byteLength > MAX_FILE_SIZE) {
+    if (isArchive && !importingLink && new TextEncoder().encode(directArchiveContent).byteLength > MAX_FILE_SIZE) {
       setError("본문은 최대 5MB까지 입력할 수 있습니다.");
       return;
     }
@@ -849,7 +860,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         if (selectedSeriesId) body.set("seriesId", String(selectedSeriesId));
         if (seriesOrder.trim()) body.set("seriesOrder", seriesOrder.trim());
         if (sourceUrl.trim()) body.set("sourceUrl", sourceUrl.trim());
-        body.set("file", new File([archiveText.trim()], `${title.trim()}.txt`, { type: "text/plain" }));
+        body.set("file", new File([directArchiveContent], `${title.trim()}.txt`, { type: "text/plain" }));
+        body.set("contentFormat", "html");
       } else {
         const parts = files.map(item => item.content);
         const combined = parts.map((part, index) => `${part}${index < parts.length - 1 ? "\n\n" : ""}`).join("");
@@ -1585,7 +1597,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
             <div className={styles.helpContent}>
               <section className={styles.helpSection}>
                 <h3>대시보드</h3>
-                <p><strong>작품 올리기</strong><span>{isArchive ? "본문을 직접 입력하거나 포스타입 작품·시리즈 링크에서 가져올 수 있습니다. 시리즈 링크는 ‘가져오기’를 눌러 회차 목록을 불러온 뒤 필요한 회차만 선택하세요. 유료 회차는 자동으로 가져올 수 없으니 선택 목록에서 제외하고, 원문을 직접 입력란에 붙여넣어 따로 추가하세요. 직접 입력은 Markdown과 붙여넣은 굵게·기울임 서식을 지원하고, 링크에서 가져온 글은 원문 서식을 유지합니다." : "TXT 파일은 여러 개를 한 번에 선택하거나 끌어놓아 합칠 수 있어요. 처음에는 파일명순으로 정렬되며, 목록을 드래그하거나 화살표로 순서를 바꾼 뒤 제출하세요. 합계 5MB까지 가능하고 설명은 선택입니다."}</span></p>
+                <p><strong>작품 올리기</strong><span>{isArchive ? "본문을 직접 입력하거나 포스타입 작품·시리즈 링크에서 가져올 수 있습니다. 시리즈 링크는 ‘가져오기’를 눌러 회차 목록을 불러온 뒤 필요한 회차만 선택하세요. 유료 회차는 자동으로 가져올 수 없으니 선택 목록에서 제외하고, 원문을 직접 입력란에 붙여넣어 따로 추가하세요. 직접 입력은 굵게·기울임과 붙여넣은 원문 서식을 유지합니다." : "TXT 파일은 여러 개를 한 번에 선택하거나 끌어놓아 합칠 수 있어요. 처음에는 파일명순으로 정렬되며, 목록을 드래그하거나 화살표로 순서를 바꾼 뒤 제출하세요. 합계 5MB까지 가능하고 설명은 선택입니다."}</span></p>
                 {isArchive && <p><strong>검색</strong><span>오른쪽 위 돋보기에서 제목, 작가, 그룹명, 커플링, 시리즈명으로 작품을 찾을 수 있습니다.</span></p>}
                 {isArchive && <p><strong>시리즈</strong><span>시리즈 회차는 대시보드에서 한 카드로 묶여 총 회차 수가 표시됩니다. 카드를 열면 작품을 읽고 회차를 이동할 수 있습니다.</span></p>}
                 {isArchive && <p><strong>원본 링크</strong><span>원본 링크가 등록된 작품은 카드의 점 메뉴에서 ‘원본 링크 보기’를 눌러 포스타입 페이지를 열 수 있습니다.</span></p>}

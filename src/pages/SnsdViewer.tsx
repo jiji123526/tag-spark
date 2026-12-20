@@ -28,7 +28,7 @@ type MarkdownNode = {
 };
 
 const UNSAFE_POSTYPE_TAGS = new Set(["script", "style", "iframe", "object", "embed", "svg", "math", "template", "noscript", "form", "button"]);
-const SAFE_POSTYPE_TAGS = new Set(["p", "strong", "em", "u", "s", "del", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "pre", "code", "sub", "sup"]);
+const SAFE_POSTYPE_TAGS = new Set(["p", "div", "strong", "em", "u", "s", "del", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "pre", "code", "sub", "sup"]);
 const POSTYPE_TAG_MAP: Record<string, string> = { b: "strong", i: "em" };
 
 function findPlainUrlMatches(value: string) {
