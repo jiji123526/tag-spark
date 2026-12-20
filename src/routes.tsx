@@ -14,6 +14,8 @@ import Snsd from "./pages/Snsd";
 import Archive from "./pages/Archive";
 import SnsdViewer from "./pages/SnsdViewer";
 
+const isArchiveOnlyDeployment = window.location.hostname === "ficarchive.vercel.app";
+
 const isMobile =
   /android|iphone|ipod|ipad|mobile/i.test(navigator.userAgent) ||
   (typeof window !== "undefined" && window.matchMedia("(max-width: 820px)").matches);
@@ -38,12 +40,26 @@ const AppRoutes = () => {
 
   useEffect(() => {
     const normalizedPath = pathname.replace(/\/+$/, "").toLowerCase() || "/";
-    document.title = normalizedPath.startsWith("/archive/view/") || normalizedPath.startsWith("/archive/read/")
+    document.title = isArchiveOnlyDeployment && normalizedPath === "/"
+      ? "Archive"
+      : normalizedPath.startsWith("/archive/view/") || normalizedPath.startsWith("/archive/read/")
       ? "작품 읽기 · Archive"
       : normalizedPath.startsWith("/snsd/view/") || normalizedPath.startsWith("/snsd/read/")
       ? "작품 읽기 · SNSDFF"
       : PAGE_TITLES[normalizedPath] ?? "404";
   }, [pathname]);
+
+  if (isArchiveOnlyDeployment) {
+    return (
+      <Routes>
+        <Route path="/" element={<Archive />} />
+        <Route path="/archive" element={<Archive />} />
+        <Route path="/archive/view/:id" element={<SnsdViewer />} />
+        <Route path="/archive/read/:id" element={<SnsdViewer />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    );
+  }
 
   return (
     <Routes>

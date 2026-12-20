@@ -1,5 +1,14 @@
 {
+  "redirects": [
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "ficarchive.vercel.app" }],
+      "destination": "/archive",
+      "permanent": false
+    }
+  ],
   "rewrites": [
+    { "source": "/archive", "destination": "/archive.html" },
     { "source": "/archive/view/:id", "destination": "/api/snsd-share?id=:id&collection=archive" },
     { "source": "/snsd/view/:id", "destination": "/api/snsd-share?id=:id" },
     { "source": "/snsd/share/:id", "destination": "/api/snsd-share?id=:id" },

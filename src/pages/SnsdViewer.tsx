@@ -321,6 +321,7 @@ export default function SnsdViewer() {
   const nameRewriteWorkerRef = useRef<Worker | null>(null);
   const nameRewriteRequestRef = useRef(0);
   const chapterSheetDragRef = useRef<{ pointerId: number; startY: number } | null>(null);
+  const chapterSheetRef = useRef<HTMLElement | null>(null);
   const paragraphs = useMemo(() => content ? content.split(/\r?\n\s*\r?\n/) : [], [content]);
   const fallbackDisplayParagraphs = useMemo(() => paragraphs.map(paragraph => contentFormat === "html"
     ? replacePostypeHtmlText(paragraph, nameRules)
@@ -949,6 +950,7 @@ export default function SnsdViewer() {
   };
 
   const startChapterSheetDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     chapterSheetDragRef.current = { pointerId: event.pointerId, startY: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -981,6 +983,71 @@ export default function SnsdViewer() {
     setChapterSheetDragging(false);
     setChapterSheetDragY(0);
   };
+
+  useEffect(() => {
+    if (!isArchiveViewer || !chaptersOpen) return;
+    const sheet = chapterSheetRef.current;
+    if (!sheet) return;
+
+    let startY: number | null = null;
+    let canDragSheet = false;
+    let dragging = false;
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        startY = null;
+        return;
+      }
+      const target = event.target;
+      const list = target instanceof Element
+        ? target.closest(`.${styles.chapterList}`) as HTMLElement | null
+        : null;
+      canDragSheet = !list || list.scrollTop <= 0;
+      startY = event.touches[0].clientY;
+      dragging = false;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (startY === null || !canDragSheet || event.touches.length !== 1) return;
+      const distance = event.touches[0].clientY - startY;
+      if (distance < 0) return;
+      if (!dragging && distance < 8) return;
+      dragging = true;
+      event.preventDefault();
+      setChapterSheetDragging(true);
+      setChapterSheetDragY(distance);
+    };
+
+    const finishTouchDrag = (event: TouchEvent) => {
+      if (startY === null) return;
+      const endY = event.changedTouches[0]?.clientY ?? startY;
+      const distance = Math.max(0, endY - startY);
+      startY = null;
+      if (!dragging) return;
+      dragging = false;
+      setChapterSheetDragging(false);
+      setChapterSheetDragY(0);
+      if (distance >= 100) setChaptersOpen(false);
+    };
+
+    const cancelTouchDrag = () => {
+      startY = null;
+      dragging = false;
+      setChapterSheetDragging(false);
+      setChapterSheetDragY(0);
+    };
+
+    sheet.addEventListener("touchstart", onTouchStart, { passive: true });
+    sheet.addEventListener("touchmove", onTouchMove, { passive: false });
+    sheet.addEventListener("touchend", finishTouchDrag, { passive: true });
+    sheet.addEventListener("touchcancel", cancelTouchDrag, { passive: true });
+    return () => {
+      sheet.removeEventListener("touchstart", onTouchStart);
+      sheet.removeEventListener("touchmove", onTouchMove);
+      sheet.removeEventListener("touchend", finishTouchDrag);
+      sheet.removeEventListener("touchcancel", cancelTouchDrag);
+    };
+  }, [chaptersOpen, isArchiveViewer]);
 
   const archiveSeriesEntries = isArchiveRecord && work
     ? (seriesWorks.length ? seriesWorks : [work])
@@ -1247,6 +1314,7 @@ export default function SnsdViewer() {
       {chaptersOpen && (
         <div className={`${styles.chapterOverlay} ${isArchiveViewer ? styles.archiveChapterOverlay : ""}`} role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setChaptersOpen(false); }}>
           <section
+            ref={isArchiveViewer ? chapterSheetRef : undefined}
             className={`${styles.chapterSheet} ${isArchiveViewer ? styles.archiveChapterSheet : ""}`}
             style={isArchiveViewer ? { transform: `translateY(${chapterSheetDragY}px)`, transition: chapterSheetDragging ? "none" : "transform .18s ease-out" } : undefined}
             role="dialog"

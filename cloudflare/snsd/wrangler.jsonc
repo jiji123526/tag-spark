@@ -30,6 +30,6 @@
     }
   ],
   "vars": {
-    "ALLOWED_ORIGIN": "http://localhost:8080,https://kwkrecom.vercel.app"
+    "ALLOWED_ORIGIN": "http://localhost:8080,https://kwkrecom.vercel.app,https://ficarchive.vercel.app"
   }
 }

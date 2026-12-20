@@ -15,6 +15,8 @@ export default async function handler(req, res) {
   if (!Number.isInteger(id) || id <= 0) return res.status(400).send("Invalid work id");
 
   const origin = `https://${req.headers.host || "kwkrecom.vercel.app"}`;
+  const requestHost = String(req.headers.host || "").split(":")[0].toLowerCase();
+  const isFicArchiveHost = requestHost === "ficarchive.vercel.app";
   const from = req.query?.from === "archive" ? "archive" : req.query?.from === "list" ? "list" : "";
   const isArchive = from === "archive" || req.query?.collection === "archive";
   const shareUrl = `${origin}${isArchive ? "/archive/view" : "/snsd/view"}/${id}${!isArchive && from ? `?from=${from}` : ""}`;
@@ -29,11 +31,12 @@ export default async function handler(req, res) {
     return res.redirect(302, readerUrl);
   }
 
-  const title = escapeHtml(`${work.title} · SNSDFF`);
+  const siteName = isFicArchiveHost ? "Archive" : "SNSDFF";
+  const title = escapeHtml(`${work.title} · ${siteName}`);
   const description = escapeHtml(`${work.author} · ${work.pairing}`);
   const safeShareUrl = escapeHtml(shareUrl);
   const safeReaderUrl = escapeHtml(readerUrl);
-  const imageUrl = `${origin}/snsd-share-placeholder.png`;
+  const imageUrl = isFicArchiveHost ? "" : `${origin}/snsd-share-placeholder.png`;
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=86400");
@@ -45,18 +48,18 @@ export default async function handler(req, res) {
     <title>${title}</title>
     <meta name="description" content="${description}">
     <meta property="og:type" content="article">
-    <meta property="og:site_name" content="SNSDFF">
+    <meta property="og:site_name" content="${siteName}">
     <meta property="og:title" content="${title}">
     <meta property="og:description" content="${description}">
     <meta property="og:url" content="${safeShareUrl}">
-    <meta property="og:image" content="${imageUrl}">
+    ${imageUrl ? `<meta property="og:image" content="${imageUrl}">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="SNSDFF 작품 썸네일">
-    <meta name="twitter:card" content="summary_large_image">
+    <meta property="og:image:alt" content="SNSDFF 작품 썸네일">` : ""}
+    <meta name="twitter:card" content="${isFicArchiveHost ? "summary" : "summary_large_image"}">
     <meta name="twitter:title" content="${title}">
     <meta name="twitter:description" content="${description}">
-    <meta name="twitter:image" content="${imageUrl}">
+    ${imageUrl ? `<meta name="twitter:image" content="${imageUrl}">` : ""}
     <link rel="canonical" href="${safeShareUrl}">
     <script>location.replace(${JSON.stringify(readerUrl)})</script>
   </head>

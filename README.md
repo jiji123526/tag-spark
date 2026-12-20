@@ -113,6 +113,27 @@ likes, and comments live in Cloudflare D1, while uploaded TXT files live in R2.
 See [`cloudflare/snsd/README.md`](cloudflare/snsd/README.md) for setup and deploy
 commands.
 
+### Archive-only Vercel address
+
+Archive can use `ficarchive.vercel.app` while SNSDFF remains on
+`kwkrecom.vercel.app`. The app selects Archive on the `ficarchive.vercel.app`
+host, so the domain can point to this project; links opened from that host stay
+on the Archive address. No host-specific Vercel environment variable is needed,
+so both addresses can point to the same Vercel project. A separate Vercel
+project is also supported if it deploys the same repository.
+
+For either setup, set this Production environment variable on any new Vercel
+project so it can reach the existing Worker:
+
+| Variable | Value |
+|----------|-------|
+| `VITE_SNSD_API_URL` | `https://tagspark-snsd-api.letmetellu.workers.dev` |
+
+After Vercel assigns the new production URL, add its origin to `ALLOWED_ORIGIN` in
+`cloudflare/snsd/wrangler.jsonc` (comma-separated with the existing origins) and
+deploy the Worker so Archive API requests pass CORS checks. Reading history,
+bookmarks, and offline caches remain separate per browser origin.
+
 ## Roadmap
 
 Tag Spark follows an "interpretable baseline → data-driven → learned"

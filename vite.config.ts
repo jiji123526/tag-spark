@@ -113,6 +113,7 @@ export default defineConfig(({ mode }) => {
         input: {
           main: path.resolve(__dirname, "index.html"),
           snsd: path.resolve(__dirname, "snsd.html"),
+          archive: path.resolve(__dirname, "archive.html"),
         },
       },
     },
