@@ -291,6 +291,14 @@ function isPostypeJavaScriptShell(html: string) {
 }
 
 const POSTYPE_UNREADABLE_MESSAGE = "포스타입 페이지에서 작품 정보를 읽지 못했어요. 공개 링크인지 확인하거나 TXT 파일을 직접 업로드해주세요.";
+const POSTYPE_LOGIN_EXPIRED_MESSAGE = "포스타입 로그인 세션이 만료됐어요. 로그인 상태를 다시 저장한 뒤 가져와주세요. 이번 작품은 저장되지 않았습니다.";
+
+function isPostypeLoginPage(html: string, finalUrl: string) {
+  const pathname = new URL(finalUrl).pathname;
+  const loginPath = /^\/(?:login|signin|sign-in|auth)(?:\/|$)/i.test(pathname);
+  const passwordInput = /<input\b[^>]*\btype\s*=\s*(?:"password"|'password'|password\b)[^>]*>/i.test(html);
+  return loginPath || passwordInput;
+}
 
 function extractPostypeTags(html: string) {
   const tags = new Set<string>();
@@ -409,6 +417,7 @@ async function fetchRenderedPostypePage(url: string | URL, env: Env) {
     const html = await page.content();
     const finalUrl = page.url();
     if (!/<html\b/i.test(html)) throw new Error("원문 페이지를 불러오지 못했어요. 잠시 후 다시 시도해주세요.");
+    if (isPostypeLoginPage(html, finalUrl)) throw new Error(POSTYPE_LOGIN_EXPIRED_MESSAGE);
 
     const updatedState = filterPostypeStorageState(await context.storageState({ indexedDB: true }));
     if (JSON.stringify(updatedState) !== JSON.stringify(storageState)) {
@@ -590,6 +599,11 @@ async function importPostypeSeries(request: Request, env: Env) {
   if (existing) {
     if (existing.created_by !== createdBy) return json(request, env, { error: "이 원본 시리즈는 이미 다른 사용자 보관함에 연결되어 있습니다." }, 409);
     return json(request, env, { seriesId: existing.id, title: existing.title, alreadyExists: true });
+  }
+  try {
+    await fetchRenderedPostypePage(sourceUrl, env);
+  } catch (error) {
+    return json(request, env, { error: error instanceof Error ? error.message : POSTYPE_LOGIN_EXPIRED_MESSAGE }, 422);
   }
   const requestedSeriesId = Number.isInteger(body.seriesId) && Number(body.seriesId) > 0 ? Number(body.seriesId) : null;
   if (requestedSeriesId) {
