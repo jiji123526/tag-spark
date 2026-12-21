@@ -806,7 +806,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           if (seriesChoice) seriesId = Number(seriesChoice);
           const response = await fetch(snsdApiUrl("/api/postype/import-post"), {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: seriesOrder ? Number(seriesOrder) : undefined, shiftExistingOrder: Boolean(seriesId && seriesOrder.trim()) }),
+            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesTitle: seriesChoice ? undefined : seriesQuery.trim() || title.trim(), seriesOrder: seriesOrder ? Number(seriesOrder) : undefined, shiftExistingOrder: Boolean(seriesId && seriesOrder.trim()) }),
           });
           if (!response.ok) throw new Error(await readApiError(response));
           const result = await response.json() as { status: "imported" | "exists" };
@@ -823,6 +823,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       if (isArchive) {
         const selectedSeriesId = seriesChoice ? Number(seriesChoice) : null;
         if (selectedSeriesId) body.set("seriesId", String(selectedSeriesId));
+        else body.set("seriesTitle", seriesQuery.trim() || title.trim());
         if (seriesOrder.trim()) body.set("seriesOrder", seriesOrder.trim());
         if (sourceUrl.trim()) body.set("sourceUrl", sourceUrl.trim());
         body.set("file", new File([directArchiveContent], `${title.trim()}.txt`, { type: "text/plain" }));
@@ -1297,9 +1298,10 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                       setSeriesQuery(event.target.value);
                       setSeriesChoice("");
                     }}
-                    placeholder="시리즈 검색 (선택)"
+                    placeholder="시리즈 검색 또는 새 이름 입력"
                     aria-label="시리즈 검색"
                     aria-autocomplete="list"
+                    maxLength={120}
                   />
                   {seriesChoice && <button className={styles.seriesClearButton} type="button" disabled={importingSource} onClick={() => {
                     seriesSelectionRequestRef.current += 1;
@@ -1308,7 +1310,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                     setSeriesQuery("");
                   }} aria-label="시리즈 선택 해제">×</button>}
                 </div>
-                {!seriesChoice && <p className={styles.editorHint}>기존 시리즈를 선택하지 않으면 작품 제목으로 새 시리즈가 만들어져요.</p>}
+                {!seriesChoice && <p className={styles.editorHint}>기존 시리즈를 선택하지 않으면 입력한 이름으로 만들어요. 비워두면 작품 제목을 사용해요.</p>}
                 {!importingSource && !seriesChoice && seriesQuery.trim() && (
                   <div className={styles.seriesResults} role="listbox" aria-label="시리즈 검색 결과">
                     {series.map(item => (

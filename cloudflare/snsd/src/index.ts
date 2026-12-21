@@ -668,7 +668,7 @@ async function importPostypeSeries(request: Request, env: Env) {
 }
 
 async function importPostypePost(request: Request, env: Env) {
-  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string; seriesId?: number; seriesOrder?: number; shiftExistingOrder?: boolean }>();
+  const body = await request.json<{ url?: string; title?: string; seriesTitle?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string; seriesId?: number; seriesOrder?: number; shiftExistingOrder?: boolean }>();
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
   let requestedUrl: string;
   try {
@@ -702,6 +702,7 @@ async function importPostypePost(request: Request, env: Env) {
   const tags = extractPostypeTags(html);
   const inferred = inferArchiveFields(tags);
   const title = (body.title?.trim() || getPostypeTitle(html) || new URL(canonicalFinalUrl).pathname.split("/").slice(-1)[0] || "제목 없음").slice(0, 120);
+  const seriesTitle = (body.seriesTitle?.trim() || title).slice(0, 120);
   const author = (body.author?.trim() || getPostypeAuthor(html) || getPostypeMeta(html, "article:author") || new URL(canonicalFinalUrl).pathname.split("/")[1]?.slice(1) || "익명").slice(0, 80);
   const groupName = (body.groupName?.trim() || inferred.groupName).slice(0, 80);
   const pairing = (body.pairing?.trim() || inferred.pairing).slice(0, 80);
@@ -728,7 +729,7 @@ async function importPostypePost(request: Request, env: Env) {
   await env.FILES.put(objectKey, bytes, { httpMetadata: { contentType: "text/plain; charset=utf-8" }, customMetadata: { originalFilename: `${title}.txt`, sourceEncoding: "utf-8", contentFormat: "html" } });
   try {
     if (!seriesId) {
-      seriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
+      seriesId = await findOrCreateArchiveSeries(env, { title: seriesTitle, author, groupName, pairing, createdBy });
     }
     const insertStatement = env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
@@ -840,6 +841,7 @@ async function createWork(request: Request, env: Env) {
   const createdBy = cleanText(form.get("createdBy"), 100);
   const contentFormat = cleanText(form.get("contentFormat"), 20);
   const seriesIdValue = cleanText(form.get("seriesId"), 20);
+  const seriesTitle = cleanText(form.get("seriesTitle"), 120) || title;
   const seriesOrderValue = cleanText(form.get("seriesOrder"), 20);
   const sourceUrlValue = cleanText(form.get("sourceUrl"), 2000);
   let sourceUrl: string | null = null;
@@ -912,7 +914,7 @@ async function createWork(request: Request, env: Env) {
     let archiveSeriesId = collection === "archive" ? seriesId : null;
     let archiveSeriesOrder = collection === "archive" ? seriesOrder : null;
     if (collection === "archive" && !archiveSeriesId) {
-      archiveSeriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
+      archiveSeriesId = await findOrCreateArchiveSeries(env, { title: seriesTitle, author, groupName, pairing, createdBy });
     }
     const seriesOrderSql = archiveSeriesId
       ? "COALESCE(?, (SELECT COALESCE(MAX(series_order), 0) + 1 FROM works WHERE series_id = ?))"
