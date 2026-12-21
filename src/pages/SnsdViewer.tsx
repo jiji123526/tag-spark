@@ -130,6 +130,10 @@ function postypeHtmlText(html: string) {
   return new DOMParser().parseFromString(html, "text/html").body.textContent ?? "";
 }
 
+function contentLooksLikeHtml(value: string) {
+  return /<(?:\/?(?:p|div|span|strong|b|em|i|u|s|del|h[1-6]|blockquote|ul|ol|li|pre|code|sub|sup)\b|br\b|hr\b)[^>]*>/i.test(value);
+}
+
 function replacePostypeHtmlText(html: string, rules: NameReplacementRule[]) {
   if (!rules.length) return html;
   const parsed = new DOMParser().parseFromString(html, "text/html");
@@ -547,7 +551,7 @@ export default function SnsdViewer() {
       if (!loadedWork) throw new Error("작품을 찾을 수 없습니다.");
       if (!contentResponse.ok) throw new Error(await readApiError(contentResponse));
       const loadedContent = await contentResponse.text();
-      setContentFormat(contentResponse.headers.get("X-Content-Format") === "html" ? "html" : "markdown");
+      setContentFormat(contentResponse.headers.get("X-Content-Format") === "html" || contentLooksLikeHtml(loadedContent) ? "html" : "markdown");
       setWork(loadedWork);
       const fromArchive = loadedWork.collection === "archive" || requestedFromArchive;
       if (fromArchive && loadedWork.series_id) {
