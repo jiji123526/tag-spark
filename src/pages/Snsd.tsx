@@ -137,8 +137,6 @@ function markdownToEditorHtml(markdown: string) {
     .replace(/\*([\s\S]+?)\*/g, "<em>$1</em>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
     .replace(/\n/g, "<br>")}</p>`);
-    const extraBreaks = Math.max(0, (blocks[index + 1]?.length ?? 2) - 2);
-    if (extraBreaks && html.length) html[html.length - 1] = html[html.length - 1].replace(/<\/p>$/, `${"<br>".repeat(extraBreaks)}</p>`);
   }
   return html.join("\n\n");
 }
