@@ -127,12 +127,20 @@ function escapeHtml(value: string) {
 }
 
 function markdownToEditorHtml(markdown: string) {
-  return markdown.split(/\n\s*\n/).map(paragraph => `<p>${escapeHtml(paragraph)
+  const blocks = markdown.replace(/\r\n?/g, "\n").replace(/\n[\t ]+\n/g, "\n\n").trim().split(/(\n{2,})/);
+  const html: string[] = [];
+  for (let index = 0; index < blocks.length; index += 2) {
+    const paragraph = blocks[index];
+    if (paragraph) html.push(`<p>${escapeHtml(paragraph)
     .replace(/\*\*\*([\s\S]+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([\s\S]+?)\*/g, "<em>$1</em>")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/\n/g, "<br>")}</p>`).join("");
+    .replace(/\n/g, "<br>")}</p>`);
+    const extraBreaks = Math.max(0, (blocks[index + 1]?.length ?? 2) - 2);
+    if (extraBreaks && html.length) html[html.length - 1] = html[html.length - 1].replace(/<\/p>$/, `${"<br>".repeat(extraBreaks)}</p>`);
+  }
+  return html.join("\n\n");
 }
 
 function hasMarkdownEmphasis(value: string) {
@@ -164,7 +172,7 @@ function editorHtmlToMarkdown(root: HTMLElement) {
       default: return children;
     }
   };
-  return Array.from(root.childNodes).map(convert).join("").replace(/[\t ]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return Array.from(root.childNodes).map(convert).join("").replace(/[\t ]+\n/g, "\n").trim();
 }
 
 function MarkdownEditor({ value, onChange, editorRef }: { value: string; onChange: (value: string) => void; editorRef: RefObject<HTMLDivElement> }) {
