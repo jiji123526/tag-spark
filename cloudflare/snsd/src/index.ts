@@ -323,8 +323,8 @@ function inferArchiveFields(tags: string[]) {
     ["소녀시대", "소녀시대"], ["girls' generation", "소녀시대"], ["girls generation", "소녀시대"], ["snsd", "소녀시대"],
   ]);
   const groupName = tags.map(tag => groupAliases.get(tag.toLocaleLowerCase())).find(Boolean) ?? "";
-  const pairingTags = tags.filter(tag => tag !== groupName && (/(?:립|총|컾|cp)$/i.test(tag) || /[×x/&＋+]/i.test(tag) || /.+앤.+/.test(tag)));
-  return { groupName, pairing: pairingTags.slice(0, 6).join(", ") };
+  const pairing = tags.find(tag => !groupAliases.has(tag.toLocaleLowerCase())) ?? "";
+  return { groupName, pairing };
 }
 
 function canonicalPostypeUrl(value: string) {
