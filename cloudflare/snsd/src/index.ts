@@ -292,6 +292,7 @@ function isPostypeJavaScriptShell(html: string) {
 
 const POSTYPE_UNREADABLE_MESSAGE = "포스타입 페이지에서 작품 정보를 읽지 못했어요. 공개 링크인지 확인하거나 TXT 파일을 직접 업로드해주세요.";
 const POSTYPE_LOGIN_EXPIRED_MESSAGE = "포스타입 로그인 세션이 만료됐어요. 로그인 상태를 다시 저장한 뒤 가져와주세요. 이번 작품은 저장되지 않았습니다.";
+const POSTYPE_BODY_UNAVAILABLE_MESSAGE = "포스타입 본문을 불러오지 못했어요. 페이지가 늦게 로드되거나 자동 접근을 제한했을 수 있습니다. 잠시 후 다시 시도해주세요. 본문이 확인되지 않아 저장하지 않았습니다.";
 
 function isPostypeLoginPage(html: string, finalUrl: string) {
   const pathname = new URL(finalUrl).pathname;
@@ -412,7 +413,14 @@ async function fetchRenderedPostypePage(url: string | URL, env: Env) {
     const targetSelector = new URL(url).pathname.includes("/series/")
       ? "[data-sentry-component='SeriesPostList']"
       : "#post-content";
-    await page.locator(targetSelector).first().waitFor({ state: "attached", timeout: 8_000 }).catch(() => {});
+    if (targetSelector === "#post-content") {
+      await page.waitForFunction(() => {
+        const content = document.querySelector("#post-content");
+        return Boolean(content?.textContent?.trim());
+      }, undefined, { timeout: 12_000 }).catch(() => {});
+    } else {
+      await page.locator(targetSelector).first().waitFor({ state: "attached", timeout: 8_000 }).catch(() => {});
+    }
 
     const html = await page.content();
     const finalUrl = page.url();
@@ -542,6 +550,10 @@ async function previewPostype(request: Request, env: Env) {
   if (!/(^|\.)postype\.com$/i.test(new URL(finalUrl).hostname)) return json(request, env, { error: "포스타입이 아닌 주소로 이동해 가져오기를 중단했습니다." }, 400);
   const isSeries = source.pathname.includes("/series/");
   if (!isSeries && isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
+  if (!isSeries) {
+    const content = postypeHtmlToViewerHtml(html);
+    if (!postypeHtmlToPlainText(content).trim()) return json(request, env, { error: POSTYPE_BODY_UNAVAILABLE_MESSAGE }, 422);
+  }
   if (isSeries) {
     const username = source.pathname.split("/")[1].slice(1);
     const seriesId = source.pathname.match(/\/series\/(\d+)/)?.[1] ?? "";
@@ -659,7 +671,7 @@ async function importPostypePost(request: Request, env: Env) {
 
   if (isPostypeJavaScriptShell(html)) return json(request, env, { error: POSTYPE_UNREADABLE_MESSAGE }, 422);
   const content = postypeHtmlToViewerHtml(html);
-  if (!content) return json(request, env, { error: "본문을 읽지 못했습니다. 공개 회차인지 확인해주세요." }, 422);
+  if (!postypeHtmlToPlainText(content).trim()) return json(request, env, { error: POSTYPE_BODY_UNAVAILABLE_MESSAGE }, 422);
   const bytes = new TextEncoder().encode(content);
   if (bytes.byteLength > MAX_FILE_SIZE) return json(request, env, { error: "본문이 5MB를 초과합니다." }, 413);
   const tags = extractPostypeTags(html);

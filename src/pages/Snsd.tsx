@@ -134,6 +134,22 @@ function markdownToEditorHtml(markdown: string) {
     .replace(/\n/g, "<br>")}</p>`).join("");
 }
 
+function normalizeDirectArchiveHtml(html: string) {
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const blockTags = new Set(["BLOCKQUOTE", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "OL", "P", "PRE", "UL"]);
+  const normalizeBlocks = (container: Element) => {
+    for (const element of Array.from(container.children)) {
+      normalizeBlocks(element);
+      if (element.tagName !== "DIV" || Array.from(element.children).some(child => blockTags.has(child.tagName))) continue;
+      const paragraph = parsed.createElement("p");
+      while (element.firstChild) paragraph.append(element.firstChild);
+      element.replaceWith(paragraph);
+    }
+  };
+  normalizeBlocks(parsed.body);
+  return parsed.body.innerHTML;
+}
+
 function hasMarkdownEmphasis(value: string) {
   return /\*\*[\s\S]+?\*\*|\*[^*\n]+?\*/.test(value);
 }
@@ -736,7 +752,10 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     event.preventDefault();
     const importingLink = isArchive && archiveInputMode === "link";
     const importingWholeSeries = importingLink && sourceIsSeries;
-    const directArchiveContent = archiveEditorRef.current?.innerHTML.trim() || archiveText.trim();
+    const editorHtml = archiveEditorRef.current?.innerHTML.trim();
+    const directArchiveContent = editorHtml
+      ? normalizeDirectArchiveHtml(editorHtml)
+      : markdownToEditorHtml(archiveText.trim());
     const selectedSourcePosts = sourcePosts
       .map((post, index) => ({ post, order: index + 1 }))
       .filter(({ post }) => selectedSourcePostUrls.includes(post.url));
