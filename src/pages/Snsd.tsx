@@ -546,6 +546,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     const requestId = ++seriesSelectionRequestRef.current;
     setSeriesChoice(String(item.id));
     setSeriesQuery(item.title);
+    setSeriesOrder("");
     setAuthor(item.author ?? "");
     setGroupName(item.group_name ?? "");
     setPairing(item.pairing ?? "");
@@ -835,7 +836,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
           }
           const response = await fetch(snsdApiUrl("/api/postype/import-post"), {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: seriesOrder ? Number(seriesOrder) : undefined }),
+            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: seriesOrder ? Number(seriesOrder) : undefined, shiftExistingOrder: Boolean(seriesId && seriesChoice !== "new" && seriesOrder.trim()) }),
           });
           if (!response.ok) throw new Error(await readApiError(response));
           const result = await response.json() as { status: "imported" | "exists" };
@@ -1349,6 +1350,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                     setSeriesSelectionLoading(false);
                     setSeriesChoice("new");
                     setSeriesQuery("");
+                    setSeriesOrder("");
                   }}>
                     + 새 시리즈 만들기
                   </button>
@@ -1365,7 +1367,10 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 )}
               </div>}
               {!(archiveInputMode === "link" && sourceIsSeries) && seriesChoice === "new" && <input value={newSeriesTitle} onChange={event => setNewSeriesTitle(event.target.value)} placeholder="새 시리즈 이름 *" maxLength={120} />}
-              {!(archiveInputMode === "link" && sourceIsSeries) && seriesChoice && seriesChoice !== "new" && <input value={seriesOrder} onChange={event => setSeriesOrder(event.target.value)} placeholder="회차 (비워두면 다음 회차)" inputMode="numeric" min={1} type="number" />}
+              {!(archiveInputMode === "link" && sourceIsSeries) && seriesChoice && seriesChoice !== "new" && <>
+                <input value={seriesOrder} onChange={event => setSeriesOrder(event.target.value)} placeholder="회차 (비워두면 다음 회차)" inputMode="numeric" min={1} type="number" />
+                {seriesOrder.trim() && <p className={styles.editorHint}>해당 회차부터 뒤의 회차 번호가 하나씩 밀려요.</p>}
+              </>}
               {archiveInputMode === "manual" && <p className={styles.editorHint}>서식이 있는 글을 붙여넣거나 아래 버튼으로 굵게·기울임을 적용할 수 있어요.</p>}
               {archiveInputMode === "manual" && <MarkdownEditor value={archiveText} onChange={setArchiveText} editorRef={archiveEditorRef} />}
               {archiveInputMode === "manual" && <div className={styles.textCounter}>{new TextEncoder().encode(archiveText).byteLength.toLocaleString()} / 5MB</div>}

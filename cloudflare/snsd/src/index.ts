@@ -336,6 +336,31 @@ function canonicalPostypeUrl(value: string) {
   return parsed.toString();
 }
 
+async function insertArchiveWorkAtOrder(
+  env: Env,
+  seriesId: number | null,
+  requestedOrder: number | null,
+  insertStatement: D1PreparedStatement,
+  shiftExisting = false,
+) {
+  const statements: D1PreparedStatement[] = [];
+  if (shiftExisting && seriesId && requestedOrder) {
+    const row = await env.tagspark_snsd.prepare("SELECT MAX(series_order) AS max_order FROM works WHERE series_id = ?")
+      .bind(seriesId).first<{ max_order: number | null }>();
+    const maxOrder = Number(row?.max_order ?? 0);
+    if (maxOrder >= requestedOrder) {
+      const offset = maxOrder + 1;
+      statements.push(env.tagspark_snsd.prepare("UPDATE works SET series_order = series_order + ? WHERE series_id = ? AND series_order >= ?")
+        .bind(offset, seriesId, requestedOrder));
+      statements.push(env.tagspark_snsd.prepare("UPDATE works SET series_order = series_order - ? + 1 WHERE series_id = ? AND series_order >= ?")
+        .bind(offset, seriesId, requestedOrder + offset));
+    }
+  }
+  statements.push(insertStatement);
+  const results = await env.tagspark_snsd.batch(statements);
+  return results[results.length - 1];
+}
+
 async function fetchPostype(url: string | URL, init: RequestInit = {}) {
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -643,7 +668,7 @@ async function importPostypeSeries(request: Request, env: Env) {
 }
 
 async function importPostypePost(request: Request, env: Env) {
-  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string; seriesId?: number; seriesOrder?: number }>();
+  const body = await request.json<{ url?: string; title?: string; author?: string; groupName?: string; pairing?: string; reason?: string; createdBy?: string; seriesId?: number; seriesOrder?: number; shiftExistingOrder?: boolean }>();
   const createdBy = body.createdBy?.trim().slice(0, 100) ?? "";
   let requestedUrl: string;
   try {
@@ -688,7 +713,10 @@ async function importPostypePost(request: Request, env: Env) {
     return json(request, env, { error: "잘못된 시리즈입니다. 시리즈를 다시 선택해주세요." }, 400);
   }
   let seriesId = requestedSeriesId;
-  let seriesOrder = Number(body.seriesOrder) || null;
+  const seriesOrder = body.seriesOrder === undefined ? null : Number(body.seriesOrder);
+  if (seriesOrder !== null && (!Number.isInteger(seriesOrder) || seriesOrder < 1)) {
+    return json(request, env, { error: "회차는 1 이상의 숫자여야 합니다." }, 400);
+  }
   if (seriesId) {
     const series = await env.tagspark_snsd.prepare("SELECT id, created_by FROM archive_series WHERE id = ?").bind(seriesId).first<{ id: number; created_by: string }>();
     if (!series) return json(request, env, { error: "시리즈를 찾을 수 없습니다." }, 404);
@@ -702,10 +730,11 @@ async function importPostypePost(request: Request, env: Env) {
     if (!seriesId) {
       seriesId = await findOrCreateArchiveSeries(env, { title, author, groupName, pairing, createdBy });
     }
-    const result = await env.tagspark_snsd.prepare(`
+    const insertStatement = env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'archive', ?, ?, COALESCE(?, (SELECT COALESCE(MAX(series_order), 0) + 1 FROM works WHERE series_id = ?)), ?)
-    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(postypeHtmlToPlainText(content)) || null, createdBy, groupName, seriesId, seriesOrder, seriesId, canonicalFinalUrl).run();
+    `).bind(title, author, pairing, reason, objectKey, `${title}.txt`.slice(0, 255), bytes.byteLength, countSnsdChapters(postypeHtmlToPlainText(content)) || null, createdBy, groupName, seriesId, seriesOrder, seriesId, canonicalFinalUrl);
+    const result = await insertArchiveWorkAtOrder(env, seriesId, seriesOrder, insertStatement, body.shiftExistingOrder === true);
     return json(request, env, { status: "imported", workId: result.meta.last_row_id, title });
   } catch (error) {
     await env.FILES.delete(objectKey);
@@ -889,10 +918,11 @@ async function createWork(request: Request, env: Env) {
       ? "COALESCE(?, (SELECT COALESCE(MAX(series_order), 0) + 1 FROM works WHERE series_id = ?))"
       : "?";
     const seriesOrderBindings = archiveSeriesId ? [archiveSeriesOrder, archiveSeriesId] : [archiveSeriesOrder];
-    const result = await env.tagspark_snsd.prepare(`
+    const insertStatement = env.tagspark_snsd.prepare(`
       INSERT INTO works (title, author, pairing, reason, object_key, original_filename, file_size, chapter_count, created_by, collection, group_name, series_id, series_order, source_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${seriesOrderSql}, ?)
-    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, archiveSeriesId, ...seriesOrderBindings, collection === "archive" ? sourceUrl : null).run();
+    `).bind(title, author, pairing, reason, objectKey, file.name.slice(0, 255), utf8Bytes.byteLength, chapterCount || null, createdBy, collection, collection === "archive" ? groupName : null, archiveSeriesId, ...seriesOrderBindings, collection === "archive" ? sourceUrl : null);
+    const result = await insertArchiveWorkAtOrder(env, archiveSeriesId, archiveSeriesOrder, insertStatement, collection === "archive");
     return json(request, env, { id: result.meta.last_row_id }, 201);
   } catch (error) {
     await env.FILES.delete(objectKey);
