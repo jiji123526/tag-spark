@@ -1,5 +1,5 @@
 import { createElement, Fragment, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import { cacheSnsdViewerWork, createSnsdManualChapter, deleteSnsdManualChapter, fetchSnsdManualChapters, fetchSnsdViewerContent, getCachedSnsdViewerWork, getSnsdReadProgress, getSnsdUserId, markSnsdWorkRead, readApiError, saveSnsdReadProgress, SNSD_VIEWER_WORK_CACHE_PREFIX, snsdApiUrl, SnsdManualChapter, SnsdWork, updateSnsdManualChapter } from "@/lib/snsd-api";
 import { detectSnsdChapters, SnsdChapter } from "@/lib/snsd-chapters";
@@ -275,6 +275,7 @@ function mergeNameReplacementRules(...ruleSets: NameReplacementRule[][]) {
 }
 
 export default function SnsdViewer() {
+  const navigate = useNavigate();
   const { id } = useParams();
   const isArchiveRoute = window.location.pathname.startsWith("/archive/");
   const requestedFromArchive = new URLSearchParams(window.location.search).get("from") === "archive";
@@ -1191,6 +1192,10 @@ export default function SnsdViewer() {
   const returnToList = () => {
     const from = new URLSearchParams(window.location.search).get("from");
     const listPath = isArchiveViewer || from === "archive" ? "/archive" : "/snsd";
+    if (isArchiveViewer || from === "archive") {
+      navigate(listPath);
+      return;
+    }
     if (from === "list" || from === "archive" || isArchiveRoute) {
       window.close();
       window.setTimeout(() => {

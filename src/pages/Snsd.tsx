@@ -1,4 +1,5 @@
 import { ChangeEvent, DragEvent, FormEvent, memo, RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   getSnsdUserId,
   getSnsdReadHistory,
@@ -267,6 +268,7 @@ export type SnsdCollection = "snsd" | "archive";
 type SnsdProps = { collection?: SnsdCollection };
 
 export default function Snsd({ collection = "snsd" }: SnsdProps) {
+  const navigate = useNavigate();
   const isArchive = collection === "archive";
   const composeCollapsedKey = isArchive ? ARCHIVE_COMPOSE_COLLAPSED_KEY : COMPOSE_COLLAPSED_KEY;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1048,6 +1050,10 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   const openWork = (work: SnsdWork, restart = false) => {
     const viewerPath = isArchive ? "/archive/read" : "/snsd/read";
     const url = `${viewerPath}/${work.id}?from=${isArchive ? "archive" : "list"}${restart ? "&restart=1" : ""}`;
+    if (isArchive) {
+      navigate(url);
+      return;
+    }
     const viewerWindow = window.open("", "_blank");
 
     if (!viewerWindow) {
@@ -1476,7 +1482,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 </div>
                 <div className={styles.postContent}>
                   <div className={styles.workTitleRow}>
-                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target="_blank" rel="noopener noreferrer" onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
+                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target={isArchive ? undefined : "_blank"} rel={isArchive ? undefined : "noopener noreferrer"} onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
                     {isArchive && work.series_id && work.series_work_count ? <span className={styles.seriesCount}>총 {work.series_work_count}화</span> : null}
                   </div>
                   {work.reason && (
