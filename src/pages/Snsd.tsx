@@ -145,44 +145,22 @@ function hasMarkdownEmphasis(value: string) {
   return /\*\*[\s\S]+?\*\*|\*[^*\n]+?\*/.test(value);
 }
 
-function editorHtmlToMarkdown(root: HTMLElement) {
-  const convert = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
-    if (!(node instanceof HTMLElement)) return "";
-    const children = Array.from(node.childNodes).map(convert).join("");
-    switch (node.tagName.toLowerCase()) {
-      case "br": return "\n";
-      case "strong": case "b": return `**${children}**`;
-      case "em": case "i": return `*${children}*`;
-      case "span": {
-        const bold = /^(bold|[6-9]00)$/i.test(node.style.fontWeight.trim());
-        const italic = /^(italic|oblique)$/i.test(node.style.fontStyle.trim());
-        if (bold && italic) return `***${children}***`;
-        if (bold) return `**${children}**`;
-        if (italic) return `*${children}*`;
-        return children;
-      }
-      case "blockquote": return children.trim().split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
-      case "li": return `- ${children.trim()}\n`;
-      case "p": case "div": case "section": return `${children}\n\n`;
-      case "ul": case "ol": return `${children}\n`;
-      case "a": return node.getAttribute("href") ? `[${children}](${node.getAttribute("href")})` : children;
-      default: return children;
-    }
-  };
-  return Array.from(root.childNodes).map(convert).join("").replace(/[\t ]+\n/g, "\n").trim();
+function editorHtmlForStorage(root: HTMLElement) {
+  return root.innerHTML
+    .replace(/<\/(p|div|blockquote|h[1-6])\s*>\s*(?=<(?:p|div|blockquote|h[1-6])\b)/gi, "$&\n\n")
+    .trim();
 }
 
 function MarkdownEditor({ value, onChange, editorRef }: { value: string; onChange: (value: string) => void; editorRef: RefObject<HTMLDivElement> }) {
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor || document.activeElement === editor) return;
-    if (editorHtmlToMarkdown(editor) !== value) editor.innerHTML = markdownToEditorHtml(value);
+    if (editor.innerHTML !== value) editor.innerHTML = value;
   }, [editorRef, value]);
   const format = (command: string) => {
     editorRef.current?.focus();
     document.execCommand(command);
-    if (editorRef.current) onChange(editorHtmlToMarkdown(editorRef.current));
+    if (editorRef.current) onChange(editorRef.current.innerHTML);
   };
   return <div className={styles.markdownEditor}>
     <div className={styles.markdownToolbar} aria-label="본문 서식">
@@ -197,18 +175,15 @@ function MarkdownEditor({ value, onChange, editorRef }: { value: string; onChang
       role="textbox"
       aria-multiline="true"
       aria-label="본문 입력"
-      onInput={event => onChange(editorHtmlToMarkdown(event.currentTarget))}
+      onInput={event => onChange(event.currentTarget.innerHTML)}
       onPaste={event => {
         const markdown = event.clipboardData.getData("text/plain");
         if (!markdown || !hasMarkdownEmphasis(markdown)) return;
         event.preventDefault();
         document.execCommand("insertHTML", false, markdownToEditorHtml(markdown));
-        onChange(editorHtmlToMarkdown(event.currentTarget));
+        onChange(event.currentTarget.innerHTML);
       }}
-      onBlur={event => {
-        const markdown = editorHtmlToMarkdown(event.currentTarget);
-        onChange(markdown);
-      }}
+      onBlur={event => onChange(event.currentTarget.innerHTML)}
     />
   </div>;
 }
@@ -333,7 +308,6 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   const [seriesQuery, setSeriesQuery] = useState("");
   const [seriesSelectionLoading, setSeriesSelectionLoading] = useState(false);
   const seriesSelectionRequestRef = useRef(0);
-  const [newSeriesTitle, setNewSeriesTitle] = useState("");
   const [seriesOrder, setSeriesOrder] = useState("");
   const [files, setFiles] = useState<SelectedTextFile[]>([]);
   const [draggedFileIndex, setDraggedFileIndex] = useState<number | null>(null);
@@ -522,7 +496,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   }, [isArchive, visibleWorks]);
 
   useEffect(() => {
-    if (!isArchive || seriesChoice === "new" || !seriesQuery.trim()) {
+    if (!isArchive || seriesChoice || !seriesQuery.trim()) {
       setSeries([]);
       return;
     }
@@ -674,8 +648,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         setArchiveText("");
         if (result.title) {
           setTitle(result.title);
-          setNewSeriesTitle(result.title);
-          setSeriesChoice("new");
+          setSeriesChoice("");
           setSeriesQuery("");
         }
         if (result.author) setAuthor(result.author);
@@ -687,7 +660,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       setSourcePreviewReady(true);
       setSourcePosts([]);
       setSelectedSourcePostUrls([]);
-      setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
+      setSeriesChoice(""); setSeriesQuery(""); setSeriesOrder("");
       setTitle(result.title ?? "");
       setAuthor(result.author ?? "");
       setSourceUrl(result.sourceUrl ?? link.trim());
@@ -744,10 +717,9 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
     event.preventDefault();
     const importingLink = isArchive && archiveInputMode === "link";
     const importingWholeSeries = importingLink && sourceIsSeries;
-    const directArchiveMarkdown = archiveEditorRef.current
-      ? editorHtmlToMarkdown(archiveEditorRef.current)
+    const directArchiveContent = archiveEditorRef.current
+      ? editorHtmlForStorage(archiveEditorRef.current)
       : archiveText.trim();
-    const directArchiveContent = markdownToEditorHtml(directArchiveMarkdown);
     const selectedSourcePosts = sourcePosts
       .map((post, index) => ({ post, order: index + 1 }))
       .filter(({ post }) => selectedSourcePostUrls.includes(post.url));
@@ -759,7 +731,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       setError("가져올 회차를 하나 이상 선택해주세요.");
       return;
     }
-    if (isArchive && (!title.trim() || !groupName.trim() || !pairing.trim() || (!importingLink && !archiveText.trim()))) {
+    if (isArchive && (!title.trim() || !groupName.trim() || !pairing.trim() || (!importingLink && !archiveEditorRef.current?.textContent?.trim()))) {
       setError("제목, 그룹명, 씨피와 본문을 확인해주세요.");
       return;
     }
@@ -829,26 +801,16 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
             return;
           }
         } else {
-          if (seriesChoice === "new") {
-            if (!newSeriesTitle.trim()) throw new Error("새 시리즈 이름을 입력해주세요.");
-            const seriesResponse = await fetch(snsdApiUrl("/api/series"), {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ title: newSeriesTitle.trim(), author, groupName, pairing, createdBy: getSnsdUserId() }),
-            });
-            if (!seriesResponse.ok) throw new Error(await readApiError(seriesResponse));
-            seriesId = (await seriesResponse.json() as { id: number }).id;
-          } else if (seriesChoice) {
-            seriesId = Number(seriesChoice);
-          }
+          if (seriesChoice) seriesId = Number(seriesChoice);
           const response = await fetch(snsdApiUrl("/api/postype/import-post"), {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: seriesOrder ? Number(seriesOrder) : undefined, shiftExistingOrder: Boolean(seriesId && seriesChoice !== "new" && seriesOrder.trim()) }),
+            body: JSON.stringify({ url: sourceUrl, title, author, groupName, pairing, reason, createdBy: getSnsdUserId(), seriesId, seriesOrder: seriesOrder ? Number(seriesOrder) : undefined, shiftExistingOrder: Boolean(seriesId && seriesOrder.trim()) }),
           });
           if (!response.ok) throw new Error(await readApiError(response));
           const result = await response.json() as { status: "imported" | "exists" };
           importedCount = result.status === "imported" ? 1 : 0;
         }
-        setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSelectedSourcePostUrls([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder("");
+        setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSelectedSourcePostUrls([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setSeriesOrder("");
         window.localStorage.setItem(composeCollapsedKey, "true");
         setComposeOpen(false);
         setToast(importedCount ? (importingWholeSeries ? `${importedCount}개 회차를 시리즈에 저장했습니다.` : "원문과 작품 정보를 저장했습니다.") : "이미 등록된 원문입니다.");
@@ -857,17 +819,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
         return;
       }
       if (isArchive) {
-        let selectedSeriesId = seriesChoice && seriesChoice !== "new" ? Number(seriesChoice) : null;
-        if (seriesChoice === "new") {
-          if (!newSeriesTitle.trim()) throw new Error("새 시리즈 이름을 입력해주세요.");
-          const seriesResponse = await fetch(snsdApiUrl("/api/series"), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: newSeriesTitle.trim(), author, groupName, pairing, createdBy: getSnsdUserId() }),
-          });
-          if (!seriesResponse.ok) throw new Error(await readApiError(seriesResponse));
-          selectedSeriesId = (await seriesResponse.json() as { id: number }).id;
-        }
+        const selectedSeriesId = seriesChoice ? Number(seriesChoice) : null;
         if (selectedSeriesId) body.set("seriesId", String(selectedSeriesId));
         if (seriesOrder.trim()) body.set("seriesOrder", seriesOrder.trim());
         if (sourceUrl.trim()) body.set("sourceUrl", sourceUrl.trim());
@@ -881,7 +833,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       }
       const response = await fetch(snsdApiUrl("/api/works"), { method: "POST", body });
       if (!response.ok) throw new Error(await readApiError(response));
-      setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setNewSeriesTitle(""); setSeriesOrder(""); setFiles([]);
+      setTitle(""); setAuthor(""); setGroupName(""); setPairing(""); setReason(""); setArchiveText(""); setSourceUrl(""); setSourceIsSeries(false); setSourcePreviewReady(false); setSourcePosts([]); setSeriesImportProgress(""); setArchiveInputMode("manual"); setSeriesChoice(""); setSeriesQuery(""); setSeriesOrder(""); setFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
       window.localStorage.setItem(composeCollapsedKey, "true");
       setComposeOpen(false);
@@ -1331,7 +1283,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
               {!(archiveInputMode === "link" && sourceIsSeries) && <div className={styles.seriesPicker}>
                 <div className={styles.seriesSearchRow}>
                   <input
-                    value={seriesChoice && seriesChoice !== "new" ? series.find(item => String(item.id) === seriesChoice)?.title ?? seriesQuery : seriesQuery}
+                    value={seriesChoice ? series.find(item => String(item.id) === seriesChoice)?.title ?? seriesQuery : seriesQuery}
                     disabled={importingSource}
                     onChange={event => {
                       seriesSelectionRequestRef.current += 1;
@@ -1350,17 +1302,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                     setSeriesQuery("");
                   }} aria-label="시리즈 선택 해제">×</button>}
                 </div>
-                {!seriesChoice && (
-                  <button className={styles.newSeriesButton} type="button" disabled={importingSource} onClick={() => {
-                    seriesSelectionRequestRef.current += 1;
-                    setSeriesSelectionLoading(false);
-                    setSeriesChoice("new");
-                    setSeriesQuery("");
-                    setSeriesOrder("");
-                  }}>
-                    + 새 시리즈 만들기
-                  </button>
-                )}
+                {!seriesChoice && <p className={styles.editorHint}>기존 시리즈를 선택하지 않으면 작품 제목으로 새 시리즈가 만들어져요.</p>}
                 {!importingSource && !seriesChoice && seriesQuery.trim() && (
                   <div className={styles.seriesResults} role="listbox" aria-label="시리즈 검색 결과">
                     {series.map(item => (
@@ -1372,8 +1314,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   </div>
                 )}
               </div>}
-              {!(archiveInputMode === "link" && sourceIsSeries) && seriesChoice === "new" && <input value={newSeriesTitle} onChange={event => setNewSeriesTitle(event.target.value)} placeholder="새 시리즈 이름 *" maxLength={120} />}
-              {!(archiveInputMode === "link" && sourceIsSeries) && seriesChoice && seriesChoice !== "new" && <>
+              {!(archiveInputMode === "link" && sourceIsSeries) && seriesChoice && <>
                 <input value={seriesOrder} onChange={event => setSeriesOrder(event.target.value)} placeholder="회차 (비워두면 다음 회차)" inputMode="numeric" min={1} type="number" />
                 {seriesOrder.trim() && <p className={styles.editorHint}>해당 회차부터 뒤의 회차 번호가 하나씩 밀려요.</p>}
               </>}

@@ -230,8 +230,6 @@
 .seriesSearchRow input { padding-right: 40px; }
 .seriesClearButton { position: absolute; right: 7px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--snsd-muted); font: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
 .seriesClearButton:hover { background: var(--snsd-field); color: var(--snsd-text); }
-.newSeriesButton { align-self: flex-start; padding: 0 2px; border: 0; background: transparent; color: var(--snsd-primary); font: inherit; font-size: 12px; cursor: pointer; }
-.newSeriesButton:hover { text-decoration: underline; text-underline-offset: 2px; }
 .seriesResults { display: flex; flex-direction: column; max-height: 220px; overflow-y: auto; border: 1px solid var(--snsd-border); border-radius: 8px; background: var(--snsd-elevated); box-shadow: 0 2px 8px var(--snsd-shadow); }
 .seriesResults button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--snsd-border); background: transparent; color: var(--snsd-text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .seriesResults button:last-child { border-bottom: 0; }
