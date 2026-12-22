@@ -1484,7 +1484,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 </div>
                 <div className={styles.postContent}>
                   <div className={styles.workTitleRow}>
-                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target={isArchive ? undefined : "_blank"} rel={isArchive ? undefined : "noopener noreferrer"} onClick={event => { event.preventDefault(); openWork(work); }}>{isArchive && sort === "library" && work.series_title ? `${work.series_title}${work.series_order ? ` · ${work.series_order}화` : ""}` : work.display_title || work.title}</a>
+                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target={isArchive ? undefined : "_blank"} rel={isArchive ? undefined : "noopener noreferrer"} onClick={event => { event.preventDefault(); openWork(work); }}>{isArchive && sort === "library" ? work.title : work.display_title || work.title}</a>
                     {isArchive && sort !== "library" && work.series_id && work.series_work_count ? <span className={styles.seriesCount}>총 {work.series_work_count}화</span> : null}
                   </div>
                   {work.reason && (
