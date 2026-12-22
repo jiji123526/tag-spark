@@ -480,7 +480,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
   }, [bookmarked, libraryView, offlineSaved, readHistory, readProgress, searchOpen, searchQuery, sort, works]);
 
   const visibleCards = useMemo<SnsdCardWork[]>(() => {
-    if (!isArchive) return visibleWorks;
+    if (!isArchive || sort === "library") return visibleWorks;
     const grouped = new Map<string, SnsdCardWork>();
     visibleWorks.forEach(work => {
       const key = work.series_id ? `series-${work.series_id}` : `work-${work.id}`;
@@ -495,7 +495,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
       }
     });
     return Array.from(grouped.values());
-  }, [isArchive, visibleWorks]);
+  }, [isArchive, sort, visibleWorks]);
 
   useEffect(() => {
     if (!isArchive || seriesChoice || !seriesQuery.trim()) {
@@ -1484,8 +1484,8 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                 </div>
                 <div className={styles.postContent}>
                   <div className={styles.workTitleRow}>
-                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target={isArchive ? undefined : "_blank"} rel={isArchive ? undefined : "noopener noreferrer"} onClick={event => { event.preventDefault(); openWork(work); }}>{work.display_title || work.title}</a>
-                    {isArchive && work.series_id && work.series_work_count ? <span className={styles.seriesCount}>총 {work.series_work_count}화</span> : null}
+                    <a className={styles.workTitle} href={`${isArchive ? "/archive/read" : "/snsd/read"}/${work.id}?from=${isArchive ? "archive" : "list"}`} target={isArchive ? undefined : "_blank"} rel={isArchive ? undefined : "noopener noreferrer"} onClick={event => { event.preventDefault(); openWork(work); }}>{isArchive && sort === "library" && work.series_title ? `${work.series_title}${work.series_order ? ` · ${work.series_order}화` : ""}` : work.display_title || work.title}</a>
+                    {isArchive && sort !== "library" && work.series_id && work.series_work_count ? <span className={styles.seriesCount}>총 {work.series_work_count}화</span> : null}
                   </div>
                   {work.reason && (
                     <p className={styles.recommendation}>{work.reason}</p>
