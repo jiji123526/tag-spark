@@ -1454,7 +1454,7 @@ export default function Snsd({ collection = "snsd" }: SnsdProps) {
                   <button className={styles.authorButton} type="button" onClick={() => searchAuthor(work.author)} aria-label={`${work.author} 작가의 작품 검색`}>
                     <div className={styles.postHeaderLeft}>
                     <div className={styles.postAvatar}><img src={AVATAR_URL} alt="" width="32" height="32" /></div>
-                    <div className={styles.postHeaderInfo}><strong>{work.author}</strong><span>{relativeDate(work.created_at)} · 독서합시다</span></div>
+                    <div className={styles.postHeaderInfo}><strong>{work.author}</strong><span>{relativeDate(work.created_at)} · {isArchive && sort === "library" && work.series_title ? work.series_title : "독서합시다"}</span></div>
                     </div>
                   </button>
                   <div className={styles.moreWrapper}>
